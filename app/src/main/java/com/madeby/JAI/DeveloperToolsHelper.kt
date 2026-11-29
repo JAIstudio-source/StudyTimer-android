@@ -45,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import kotlin.random.Random
 
 /**
@@ -363,165 +364,134 @@ object DeveloperToolsHelper {
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = themeCoordinator.createCardBackground(32f)
-            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = themeCoordinator.createCardBackground(28f)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, dp(14), 0, dp(14))
+                setMargins(0, dp(12), 0, dp(12))
             }
         }
 
-        // Header Title
+        // Header Row
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(12))
+            setPadding(dp(2), 0, dp(2), dp(12))
         }
         header.addView(TextView(activity).apply {
-            text = "🛠️ DEV SUITE 2.0"
+            text = "DEV SUITE"
             setTextColor(themeCoordinator.primaryColor)
-            textSize = 14f
-            letterSpacing = 0.12f
+            textSize = 12f
+            letterSpacing = 0.14f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
-        val openFullBtn = TextView(activity).apply {
-            text = "Open Full Console"
-            textSize = 11.5f
+        header.addView(TextView(activity).apply {
+            text = "${activity.timerMode} • ${activity.currentTimerState.name}"
+            textSize = 11f
             setTextColor(themeCoordinator.textColor)
-            ThemeCoordinator.setTrailingIcon(this, R.drawable.ic_chevron_right, themeCoordinator.textColor, sizeDp = 13, padDp = 2)
-            alpha = 0.7f
+            alpha = 0.75f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 30), 14f)
+            background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 24), 10f)
             setPadding(dp(10), dp(4), dp(10), dp(4))
-            setOnClickListener { showFullDevConsoleDialog(activity, themeCoordinator) }
-        }
-        header.addView(openFullBtn)
+        })
         container.addView(header)
 
-        // Quick Action Rows
-        val quickGrid1 = LinearLayout(activity).apply {
+        // Primary CTA: Open Tabbed & Searchable Developer Suite
+        val openConsoleBtn = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(6))
-        }
-        val quickGrid2 = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(4))
-        }
-
-        fun quickActionBtn(label: String, colorHex: Int, onClick: () -> Unit): View {
-            return Button(activity).apply {
-                text = label
-                textSize = 10.5f
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(themeCoordinator.primaryColor)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, dp(14))
+            }
+            val textCol = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val ctaTextColor = ThemeCoordinator.getContrastColor(themeCoordinator.primaryColor)
+            textCol.addView(TextView(activity).apply {
+                text = "⚡ Open Developer Suite"
+                textSize = 14.5f
+                setTextColor(ctaTextColor)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(colorHex)
+            })
+            textCol.addView(TextView(activity).apply {
+                text = "Search & browse Timer, Streaks, Planner, Alerts, Blocker"
+                textSize = 11.5f
+                setTextColor(ctaTextColor)
+                alpha = 0.85f
+                setPadding(0, dp(2), 0, 0)
+            })
+            addView(textCol)
+            addView(ThemeCoordinator.createIconView(activity, R.drawable.ic_chevron_right, ctaTextColor, sizeDp = 18))
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                showFullDevConsoleDialog(activity, themeCoordinator)
+            }
+        }
+        container.addView(openConsoleBtn)
+
+        // 2x2 Quick Actions (generous hit targets, zero text clipping)
+        fun quickTile(title: String, subtitle: String, accentColor: Int, onClick: () -> Unit): View {
+            return LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                minimumHeight = dp(56)
+                background = themeCoordinator.createGlassChip(tintedColor(accentColor, 34), 12f)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
                 }
-                setPadding(dp(2), dp(2), dp(2), dp(2))
-                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                    setMargins(dp(2), 0, dp(2), 0)
+                addView(TextView(activity).apply {
+                    text = title
+                    textSize = 12.5f
+                    setTextColor(themeCoordinator.textColor)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    maxLines = 1
+                })
+                addView(TextView(activity).apply {
+                    text = subtitle
+                    textSize = 10.5f
+                    setTextColor(themeCoordinator.textColor)
+                    alpha = 0.65f
+                    maxLines = 1
+                    setPadding(0, dp(2), 0, 0)
+                })
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onClick()
                 }
-                setOnClickListener { onClick() }
             }
         }
 
-        quickGrid1.addView(quickActionBtn("+25m Focus", themeCoordinator.primaryColor) {
-            fastForwardSession(activity, 25 * 60L)
+        val row1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row1.addView(quickTile("⏱️ Live Timer", "Jump Stopwatch / Pomo", Color.parseColor("#10B981")) {
+            showLiveTimerRunnerDialog(activity, themeCoordinator)
         })
-        quickGrid1.addView(quickActionBtn("Adjust Time", Color.parseColor("#38BDF8")) {
+        row1.addView(quickTile("✍️ Adjust Time", "Add / Deduct / Set", Color.parseColor("#38BDF8")) {
             showAdjustTodayTimeDialog(activity, themeCoordinator, isDeveloperExtended = true)
         })
-        quickGrid1.addView(quickActionBtn("Manual Log", Color.parseColor("#8B5CF6")) {
-            showManualSessionLoggerDialog(activity, themeCoordinator)
-        })
-        quickGrid1.addView(quickActionBtn("Today Burst", Color.parseColor("#EC4899")) {
-            seedPresetTodayBurst(activity)
-            Toast.makeText(activity, "Populated today with 4h 30m realistic focus!", Toast.LENGTH_SHORT).show()
-        })
 
-        quickGrid2.addView(quickActionBtn("🔬 PCM", Color.parseColor("#10B981")) {
-            seedPresetPCM(activity)
-            Toast.makeText(activity, "Seeded PCM Showcase (Math, Physics, Chem, Mock)!", Toast.LENGTH_SHORT).show()
-        })
-        quickGrid2.addView(quickActionBtn("🩺 PCB", Color.parseColor("#06B6D4")) {
-            seedPresetPCB(activity)
-            Toast.makeText(activity, "Seeded PCB Showcase (Bio, Chem, Phys, NEET)!", Toast.LENGTH_SHORT).show()
-        })
-        quickGrid2.addView(quickActionBtn("💻 Tech/CS", Color.parseColor("#6366F1")) {
-            seedPresetCS(activity)
-            Toast.makeText(activity, "Seeded Tech/CS Showcase (DSA, Android, AI)!", Toast.LENGTH_SHORT).show()
-        })
-        quickGrid2.addView(quickActionBtn("🔥 30D Gold", Color.parseColor("#F59E0B")) {
-            seedPreset30DayStreak(activity)
-            Toast.makeText(activity, "Seeded 30-Day Master Golden Streak!", Toast.LENGTH_SHORT).show()
-        })
-
-        val stressLabel = TextView(activity).apply {
-            text = "🧪 LIVE STRESS & LEADERBOARD LAB"
-            textSize = 10.5f
-            letterSpacing = 0.12f
-            setTextColor(themeCoordinator.primaryColor)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(0, dp(8), 0, dp(4))
-        }
-        val quickGridStress1 = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(4))
-        }
-        quickGridStress1.addView(quickActionBtn("🧪 Persona", Color.parseColor("#8B5CF6")) {
-            toggleTestPersona(activity)
-        })
-        quickGridStress1.addView(quickActionBtn("+45m Timer", Color.parseColor("#10B981")) {
-            injectLiveTimerSession(activity, 45L, isManual = false)
-        })
-        quickGridStress1.addView(quickActionBtn("+45m Manual", Color.parseColor("#F59E0B")) {
-            injectLiveTimerSession(activity, 45L, isManual = true)
-        })
-        quickGridStress1.addView(quickActionBtn("-15m Trim", Color.parseColor("#EF4444")) {
-            trimLiveLatestSession(activity, 15L)
-        })
-        quickGridStress1.addView(quickActionBtn("🛡️ Audit", Color.parseColor("#06B6D4")) {
-            showLiveLeaderboardAuditDialog(activity, themeCoordinator)
-        })
-
-        val quickGridStress2 = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(4))
-        }
-        quickGridStress2.addView(quickActionBtn("⚡ UI Storm", Color.parseColor("#38BDF8")) {
-            runUiChaosStorm(activity)
-        })
-        quickGridStress2.addView(quickActionBtn("🎯 Tab Stress", Color.parseColor("#EC4899")) {
-            runPlannerTabStress(activity)
-        })
-        quickGridStress2.addView(quickActionBtn("⏱️ Timer Spam", Color.parseColor("#F59E0B")) {
-            runTimerRapidStress(activity)
-        })
-        quickGridStress2.addView(quickActionBtn("💥 Gauntlet", Color.parseColor("#8B5CF6")) {
-            runChaosGauntlet(activity, themeCoordinator)
-        })
-
-        val quickGridStress3 = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(4))
-        }
-        quickGridStress3.addView(quickActionBtn("🌙 Rollover", Color.parseColor("#6366F1")) {
-            simulateMidnightRollover(activity)
-        })
-        quickGridStress3.addView(quickActionBtn("🧹 Reset Today", Color.parseColor("#EF4444")) {
+        val row2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(quickTile("🧹 Reset Today", "Clear today to 0m", Color.parseColor("#EF4444")) {
             resetTodaySessions(activity)
         })
+        row2.addView(quickTile("🔒 Lock Dev", "Hide dev menu", Color.parseColor("#64748B")) {
+            lockDevMode(activity)
+        })
 
-        container.addView(quickGrid1)
-        container.addView(quickGrid2)
-        container.addView(stressLabel)
-        container.addView(quickGridStress1)
-        container.addView(quickGridStress2)
-        container.addView(quickGridStress3)
+        container.addView(row1)
+        container.addView(row2)
         return container
     }
 
@@ -529,23 +499,39 @@ object DeveloperToolsHelper {
         val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val isTestActive = prefs.getBoolean("is_test_persona_active", false)
         if (!isTestActive) {
-            val realName = prefs.getString("user_display_name", null)
-                ?: prefs.getString("custom_username", "Student") ?: "Student"
+            val hasDisplayName = prefs.contains("user_display_name")
+            val hasCustomUsername = prefs.contains("custom_username")
+            val realDisplayName = prefs.getString("user_display_name", null)
+            val realCustomUsername = prefs.getString("custom_username", null)
             prefs.edit()
                 .putBoolean("is_test_persona_active", true)
-                .putString("backup_real_user_name", realName)
+                .putBoolean("backup_has_display_name", hasDisplayName)
+                .putBoolean("backup_has_custom_username", hasCustomUsername)
+                .putString("backup_real_display_name", realDisplayName)
+                .putString("backup_real_custom_username", realCustomUsername)
                 .putString("user_display_name", "🧪 Test Pilot")
                 .putString("custom_username", "🧪 Test Pilot")
                 .apply()
             Toast.makeText(activity, "Switched to 🧪 Test Pilot Persona (Original backed up)", Toast.LENGTH_SHORT).show()
         } else {
-            val originalName = prefs.getString("backup_real_user_name", "Student") ?: "Student"
-            prefs.edit()
-                .putBoolean("is_test_persona_active", false)
-                .putString("user_display_name", originalName)
-                .putString("custom_username", originalName)
-                .apply()
-            Toast.makeText(activity, "Restored Real Account: $originalName", Toast.LENGTH_SHORT).show()
+            val hadDisplayName = prefs.getBoolean("backup_has_display_name", false)
+            val hadCustomUsername = prefs.getBoolean("backup_has_custom_username", false)
+            val origDisplayName = prefs.getString("backup_real_display_name", null)
+            val origCustomUsername = prefs.getString("backup_real_custom_username", null)
+            val editor = prefs.edit().putBoolean("is_test_persona_active", false)
+            if (hadDisplayName && origDisplayName != null) {
+                editor.putString("user_display_name", origDisplayName)
+            } else {
+                editor.remove("user_display_name")
+            }
+            if (hadCustomUsername && origCustomUsername != null) {
+                editor.putString("custom_username", origCustomUsername)
+            } else {
+                editor.remove("custom_username")
+            }
+            editor.apply()
+            val restoredLabel = origDisplayName ?: origCustomUsername ?: "Default Account"
+            Toast.makeText(activity, "Restored Real Account: $restoredLabel", Toast.LENGTH_SHORT).show()
         }
         activity.tabPageCache.clear()
         activity.navigateToPanel(activity.currentPanel)
@@ -597,9 +583,14 @@ object DeveloperToolsHelper {
             Toast.makeText(activity, "🛡️ +${durationMinutes}m Manual Focus added! (Anti-cheat: NOT sent to Leaderboard)", Toast.LENGTH_SHORT).show()
         }
 
+        TimelineLogger.invalidate()
+        activity.invalidateStatsCache()
         activity.recalculateStreak()
         activity.statsDirty = true
         activity.tabPageCache.clear()
+        activity.refreshStatsPanel()
+        activity.updateVisualStyles()
+        StudyWidgetProvider.refresh(activity)
         activity.navigateToPanel(activity.currentPanel)
     }
 
@@ -610,23 +601,41 @@ object DeveloperToolsHelper {
         val currentFocus = sharedPrefs.getLong("${todayStr}_focus_total", 0L)
         val newFocus = (currentFocus - trimSecs).coerceAtLeast(0L)
 
+        TimelineLogger.deductDurationForDay(
+            context = activity,
+            dateStr = todayStr,
+            deductSecs = trimSecs,
+            isBreak = false,
+            adjustSubjects = true
+        )
+        TimelineLogger.invalidate()
+        TimelineLogger.reconcileSubjectDurationsFromTimeline(activity, todayStr)
+
         sharedPrefs.edit()
             .putLong("${todayStr}_focus_total", newFocus)
             .putLong("last_data_modified_timestamp", System.currentTimeMillis())
             .apply()
 
+        activity.statsEngine.forceReconcileDayTotals(todayStr)
+        val reconciledFocus = sharedPrefs.getLong("${todayStr}_focus_total", newFocus)
+
         CoroutineScope(Dispatchers.IO).launch {
             val realTotal = LeaderboardManager.getRealTimerFocusSecondsForDate(activity, todayStr).toInt()
             LeaderboardManager.overrideLeaderboardDailyTotal(
                 context = activity,
-                totalSeconds = realTotal
+                totalSeconds = realTotal,
+                forceOverride = true
             )
         }
 
-        Toast.makeText(activity, "✂️ Trimmed ${trimMinutes}m! Leaderboard updated to ${newFocus / 60}m", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "✂️ Trimmed ${trimMinutes}m! Today's total: ${reconciledFocus / 60}m", Toast.LENGTH_SHORT).show()
+        activity.invalidateStatsCache()
         activity.recalculateStreak()
         activity.statsDirty = true
         activity.tabPageCache.clear()
+        activity.refreshStatsPanel()
+        activity.updateVisualStyles()
+        StudyWidgetProvider.refresh(activity)
         activity.navigateToPanel(activity.currentPanel)
     }
 
@@ -677,13 +686,15 @@ object DeveloperToolsHelper {
     fun runUiChaosStorm(activity: MainActivity) {
         Toast.makeText(activity, "⚡ Starting UI Chaos Storm...", Toast.LENGTH_SHORT).show()
         val panels = listOf(AppPanel.FOCUS, AppPanel.PLANNER, AppPanel.STATS, AppPanel.COMMUNITY, AppPanel.SETTINGS)
-        CoroutineScope(Dispatchers.Main).launch {
+        activity.lifecycleScope.launch {
             for (round in 1..4) {
                 for (p in panels) {
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
                     activity.navigateToPanel(p)
                     delay(120)
                 }
             }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
             activity.currentSettingsTab = AppSettingsTab.DEVELOPER
             activity.navigateToPanel(AppPanel.SETTINGS)
             Toast.makeText(activity, "✅ UI Storm Complete: 20 rapid transitions survived with 0 crashes!", Toast.LENGTH_LONG).show()
@@ -692,18 +703,21 @@ object DeveloperToolsHelper {
 
     fun runPlannerTabStress(activity: MainActivity) {
         Toast.makeText(activity, "🎯 Starting Planner Tab Stress...", Toast.LENGTH_SHORT).show()
-        CoroutineScope(Dispatchers.Main).launch {
+        activity.lifecycleScope.launch {
+            if (activity.isFinishing || activity.isDestroyed) return@launch
             activity.navigateToPanel(AppPanel.PLANNER)
             delay(160)
             val tags = listOf("filter_tab_ALL", "filter_tab_ACTIVE", "filter_tab_DONE")
             for (round in 1..4) {
                 for (tag in tags) {
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
                     val tab = activity.findViewById<View>(android.R.id.content)?.findViewWithTag<View>(tag)
                     tab?.performClick()
                     delay(120)
                 }
             }
             delay(200)
+            if (activity.isFinishing || activity.isDestroyed) return@launch
             activity.currentSettingsTab = AppSettingsTab.DEVELOPER
             activity.navigateToPanel(AppPanel.SETTINGS)
             Toast.makeText(activity, "✅ Planner Tab Stress Complete: 12 filter switches survived with 0 glitches!", Toast.LENGTH_LONG).show()
@@ -712,21 +726,26 @@ object DeveloperToolsHelper {
 
     fun runTimerRapidStress(activity: MainActivity) {
         Toast.makeText(activity, "⏱️ Starting Timer Rapid Stress...", Toast.LENGTH_SHORT).show()
-        CoroutineScope(Dispatchers.Main).launch {
+        activity.lifecycleScope.launch {
+            if (activity.isFinishing || activity.isDestroyed) return@launch
             activity.navigateToPanel(AppPanel.FOCUS)
             delay(150)
             for (round in 1..5) {
+                if (activity.isFinishing || activity.isDestroyed) return@launch
                 if (activity.currentTimerState == TimerState.IDLE || activity.currentTimerState == TimerState.PAUSED) {
                     activity.handleStateToggle()
                 }
                 delay(100)
+                if (activity.isFinishing || activity.isDestroyed) return@launch
                 if (activity.currentTimerState == TimerState.STUDYING) {
                     activity.handleStateToggle()
                 }
                 delay(100)
+                if (activity.isFinishing || activity.isDestroyed) return@launch
                 activity.handleStopSession()
                 delay(120)
             }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
             if (activity.currentTimerState != TimerState.IDLE) {
                 activity.handleStopSession()
             }
@@ -768,67 +787,89 @@ object DeveloperToolsHelper {
         }
         dialog.show()
 
-        CoroutineScope(Dispatchers.Main).launch {
-            // Step 1: Timer stress
-            activity.navigateToPanel(AppPanel.FOCUS)
-            delay(200)
-            for (i in 1..4) {
-                if (activity.currentTimerState == TimerState.IDLE || activity.currentTimerState == TimerState.PAUSED) {
-                    activity.handleStateToggle()
-                }
-                delay(90)
-                if (activity.currentTimerState == TimerState.STUDYING) {
-                    activity.handleStateToggle()
-                }
-                delay(90)
-                activity.handleStopSession()
-                delay(90)
-            }
-
-            // Step 2: Tab stress
-            statusView.text = "Step 2/3: 🎯 Planner Filter Tab Stress..."
-            activity.navigateToPanel(AppPanel.PLANNER)
-            delay(200)
-            val tags = listOf("filter_tab_ALL", "filter_tab_ACTIVE", "filter_tab_DONE")
-            for (r in 1..3) {
-                for (t in tags) {
-                    activity.findViewById<View>(android.R.id.content)?.findViewWithTag<View>(t)?.performClick()
+        activity.lifecycleScope.launch {
+            try {
+                // Step 1: Timer stress
+                if (activity.isFinishing || activity.isDestroyed) return@launch
+                activity.navigateToPanel(AppPanel.FOCUS)
+                delay(200)
+                for (i in 1..4) {
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    if (activity.currentTimerState == TimerState.IDLE || activity.currentTimerState == TimerState.PAUSED) {
+                        activity.handleStateToggle()
+                    }
+                    delay(90)
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    if (activity.currentTimerState == TimerState.STUDYING) {
+                        activity.handleStateToggle()
+                    }
+                    delay(90)
+                    if (activity.isFinishing || activity.isDestroyed) return@launch
+                    activity.handleStopSession()
                     delay(90)
                 }
-            }
 
-            // Step 3: UI Carousel
-            statusView.text = "Step 3/3: ⚡ UI Carousel Storm..."
-            val panels = listOf(AppPanel.FOCUS, AppPanel.PLANNER, AppPanel.STATS, AppPanel.COMMUNITY, AppPanel.SETTINGS)
-            for (r in 1..3) {
-                for (p in panels) {
-                    activity.navigateToPanel(p)
-                    delay(90)
+                // Step 2: Tab stress
+                if (activity.isFinishing || activity.isDestroyed) return@launch
+                statusView.text = "Step 2/3: 🎯 Planner Filter Tab Stress..."
+                activity.navigateToPanel(AppPanel.PLANNER)
+                delay(200)
+                val tags = listOf("filter_tab_ALL", "filter_tab_ACTIVE", "filter_tab_DONE")
+                for (r in 1..3) {
+                    for (t in tags) {
+                        if (activity.isFinishing || activity.isDestroyed) return@launch
+                        activity.findViewById<View>(android.R.id.content)?.findViewWithTag<View>(t)?.performClick()
+                        delay(90)
+                    }
+                }
+
+                // Step 3: UI Carousel
+                if (activity.isFinishing || activity.isDestroyed) return@launch
+                statusView.text = "Step 3/3: ⚡ UI Carousel Storm..."
+                val panels = listOf(AppPanel.FOCUS, AppPanel.PLANNER, AppPanel.STATS, AppPanel.COMMUNITY, AppPanel.SETTINGS)
+                for (r in 1..3) {
+                    for (p in panels) {
+                        if (activity.isFinishing || activity.isDestroyed) return@launch
+                        activity.navigateToPanel(p)
+                        delay(90)
+                    }
+                }
+
+                if (activity.isFinishing || activity.isDestroyed) return@launch
+                activity.currentSettingsTab = AppSettingsTab.DEVELOPER
+                activity.navigateToPanel(AppPanel.SETTINGS)
+                if (dialog.isShowing) dialog.dismiss()
+
+                showThemedConfirmDialog(
+                    activity = activity,
+                    themeCoordinator = themeCoordinator,
+                    title = "🏆 Chaos Gauntlet: 100% Stable",
+                    message = "• Rapid timer transitions: 16 (0 leaks, clean IDLE)\n• Filter tab state switches: 9 (0 UI glitches)\n• Full panel carousel cycles: 15 (0 crashes)\n• Local & remote caches: Perfectly synchronized!",
+                    confirmText = "Done",
+                    isDestructive = false,
+                    onCancel = {}
+                ) {}
+            } finally {
+                if (dialog.isShowing && !activity.isFinishing && !activity.isDestroyed) {
+                    runCatching { dialog.dismiss() }
                 }
             }
-
-            activity.currentSettingsTab = AppSettingsTab.DEVELOPER
-            activity.navigateToPanel(AppPanel.SETTINGS)
-            dialog.dismiss()
-
-            showThemedConfirmDialog(
-                activity = activity,
-                themeCoordinator = themeCoordinator,
-                title = "🏆 Chaos Gauntlet: 100% Stable",
-                message = "• Rapid timer transitions: 16 (0 leaks, clean IDLE)\n• Filter tab state switches: 9 (0 UI glitches)\n• Full panel carousel cycles: 15 (0 crashes)\n• Local & remote caches: Perfectly synchronized!",
-                confirmText = "Done",
-                isDestructive = false,
-                onCancel = {}
-            ) {}
         }
     }
 
     fun simulateMidnightRollover(activity: MainActivity) {
-        activity.cachedTodayStr = "1970-01-01"
+        val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val yesterdayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        prefs.edit().putString("last_planner_reset_date", yesterdayStr).apply()
+
+        activity.cachedTodayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         activity.checkAndResetGoalsForNewDay()
+        activity.invalidateStatsCache()
         activity.recalculateStreak()
         activity.statsDirty = true
         activity.tabPageCache.clear()
+        activity.refreshStatsPanel()
         activity.navigateToPanel(activity.currentPanel)
         Toast.makeText(activity, "🌙 Midnight Rollover simulated: Goals refreshed & streak recalculated!", Toast.LENGTH_SHORT).show()
     }
@@ -836,24 +877,38 @@ object DeveloperToolsHelper {
     fun resetTodaySessions(activity: MainActivity) {
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putLong("${todayStr}_focus_total", 0L)
-            .putLong("last_data_modified_timestamp", System.currentTimeMillis())
-            .apply()
-
-        CoroutineScope(Dispatchers.IO).launch {
-            LeaderboardManager.overrideLeaderboardDailyTotal(activity, 0)
-        }
-
         if (activity.currentTimerState != TimerState.IDLE) {
             activity.handleStopSession()
         }
+        prefs.edit()
+            .putLong("${todayStr}_focus_total", 0L)
+            .putLong("${todayStr}_break_total", 0L)
+            .remove("${todayStr}_focus_manual")
+            .remove("${todayStr}_break_manual")
+            .putLong("accumulatedStudy", 0L)
+            .putLong("currentBreakSeconds", 0L)
+            .putLong("last_data_modified_timestamp", System.currentTimeMillis())
+            .apply()
+
+        TimelineLogger.deleteDay(activity, todayStr)
+        TimelineLogger.invalidate()
+        SubjectTagManager.clearTodaySubjectDurations(activity, todayStr)
+        LeaderboardManager.clearAdminLeaderboardBonus(activity, todayStr)
+
+        CoroutineScope(Dispatchers.IO).launch {
+            LeaderboardManager.overrideLeaderboardDailyTotal(activity, 0, forceOverride = true)
+        }
+
         activity.accumulatedStudy = 0L
         activity.currentBreakSeconds = 0L
 
+        activity.invalidateStatsCache()
         activity.recalculateStreak()
         activity.statsDirty = true
         activity.tabPageCache.clear()
+        activity.refreshStatsPanel()
+        activity.updateVisualStyles()
+        StudyWidgetProvider.refresh(activity)
         activity.navigateToPanel(activity.currentPanel)
         Toast.makeText(activity, "🧹 Today's focus & leaderboard entry reset to 0m!", Toast.LENGTH_SHORT).show()
     }
@@ -866,846 +921,965 @@ object DeveloperToolsHelper {
 
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            background = themeCoordinator.createDialogBackground(30f)
-            setPadding(dp(20), dp(20), dp(20), dp(16))
+            background = themeCoordinator.createDialogBackground(24f)
+            setPadding(dp(16), dp(16), dp(16), dp(14))
         }
 
-        // Title bar
+        // 1. Header Bar
         val titleRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(14))
+            setPadding(dp(2), 0, dp(2), dp(10))
         }
         val titleCol = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleCol.addView(TextView(activity).apply {
-            text = "⚡ Developer Architecture Suite"
+            text = "⚡ Developer Suite"
             setTextColor(themeCoordinator.textColor)
-            textSize = 17f
+            textSize = 18f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         })
-        titleCol.addView(TextView(activity).apply {
-            text = "Diagnostics, Custom Mocking & Edge-case Testing"
+        val liveStatsPill = TextView(activity).apply {
             setTextColor(themeCoordinator.primaryColor)
-            textSize = 11.5f
-            alpha = 0.85f
+            textSize = 11f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setPadding(0, dp(2), 0, 0)
-        })
+        }
+        titleCol.addView(liveStatsPill)
         titleRow.addView(titleCol)
+
+        fun refreshLiveStats() {
+            val sessionsCount = TimelineLogger.load(activity).size
+            val subjectsCount = SubjectTagManager.getAllSubjects(activity).size
+            val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val streak = prefs.safeInt("current_streak", 0)
+            val goalMins = prefs.safeLong("dailyGoalMinutes", 120L)
+            liveStatsPill.text = "$sessionsCount logs • $subjectsCount subjects • ${streak}d streak • ${goalMins}m goal"
+        }
+        refreshLiveStats()
 
         val closeBtn = TextView(activity).apply {
             text = "✕"
             textSize = 16f
+            gravity = Gravity.CENTER
+            minWidth = dp(40)
+            minHeight = dp(40)
             setTextColor(themeCoordinator.textColor)
-            alpha = 0.6f
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            alpha = 0.7f
+            background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 20), 12f)
             setOnClickListener { dialog.dismiss() }
         }
         titleRow.addView(closeBtn)
         root.addView(titleRow)
 
+        // 2. Instant Search Bar
+        var searchQuery = ""
+        val searchClearBtn = TextView(activity).apply {
+            text = "✕"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(themeCoordinator.textColor)
+            alpha = 0.6f
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        val searchInput = EditText(activity).apply {
+            hint = "Search tools (e.g. pomodoro, streak, widget, chime)..."
+            setHintTextColor(tintedColor(themeCoordinator.textColor, 85))
+            setTextColor(themeCoordinator.textColor)
+            textSize = 13f
+            isSingleLine = true
+            background = null
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val searchBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(tintedColor(themeCoordinator.textColor, 18))
+                setStroke(dp(1), tintedColor(themeCoordinator.textColor, 32))
+            }
+            setPadding(dp(10), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, dp(10))
+            }
+            addView(TextView(activity).apply {
+                text = "🔍"
+                textSize = 13f
+                setPadding(0, 0, dp(6), 0)
+            })
+            addView(searchInput)
+            addView(searchClearBtn)
+        }
+        root.addView(searchBox)
+
+        // 3. Category Tab Strip
+        var selectedCategory = "TIMER"
+        val categories = listOf(
+            "TIMER" to "⏱️ Timer",
+            "DATA" to "🔥 Streaks & Data",
+            "PLANNER" to "📋 Planner & UI",
+            "ALERTS" to "🔔 Alerts & Cloud",
+            "QA" to "🛡️ Blocker & QA"
+        )
+        val tabViews = mutableMapOf<String, TextView>()
+        val tabStripRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tabScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, dp(10))
+            }
+            addView(tabStripRow)
+        }
+        root.addView(tabScroll)
+
+        // 4. Scrollable Content Area
         val scroll = ScrollView(activity).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (displayMetrics.heightPixels * 0.72f).toInt()
+                (displayMetrics.heightPixels * 0.62f).toInt()
             )
         }
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(20))
+            setPadding(0, dp(2), 0, dp(16))
         }
-
-        // Section Builder Helper
-        fun addSection(title: String, icon: String, block: LinearLayout.() -> Unit) {
-            val sectionHeader = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(4), dp(14), dp(4), dp(8))
-            }
-            sectionHeader.addView(TextView(activity).apply {
-                text = "$icon $title"
-                setTextColor(themeCoordinator.primaryColor)
-                textSize = 12f
-                letterSpacing = 0.15f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            })
-            content.addView(sectionHeader)
-
-            val sectionCard = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                background = themeCoordinator.createCardBackground(24f)
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            sectionCard.block()
-            content.addView(sectionCard)
-        }
-
-        fun devButton(label: String, subtitle: String? = null, colorHex: Int = themeCoordinator.primaryColor, onClick: () -> Unit): View {
-            return LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                background = themeCoordinator.createGlassChip(tintedColor(colorHex, 60), 16f)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(0, dp(4), 0, dp(4))
-                }
-                addView(TextView(activity).apply {
-                    text = label
-                    setTextColor(themeCoordinator.textColor)
-                    textSize = 13.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                })
-                if (subtitle != null) {
-                    addView(TextView(activity).apply {
-                        text = subtitle
-                        setTextColor(themeCoordinator.textColor)
-                        alpha = 0.5f
-                        textSize = 11f
-                        setPadding(0, dp(2), 0, 0)
-                    })
-                }
-                setOnClickListener {
-                    onClick()
-                }
-            }
-        }
-
-        // 0. One-Click Showcase Presets (For Screenshots & Marketing)
-        addSection("ONE-CLICK SHOWCASE PRESETS (SCREENSHOTS & MARKETING)", "📸") {
-            addView(devButton("🔬 Preset: PCM Engineering Aspirant (21 Days)", "Physics ⚛️, Chemistry 🧪, Math 📐, JEE Mock Drills 📝, linked goals & 21-day streak", Color.parseColor("#10B981")) {
-                seedPresetPCM(activity)
-                Toast.makeText(activity, "Seeded PCM Engineering Aspirant Showcase!", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            })
-
-            addView(devButton("🩺 Preset: PCB Medical Aspirant (21 Days)", "Biology 🧬, Chemistry 🧪, Physics ⚛️, NEET Drills 📑, linked goals & 21-day streak", Color.parseColor("#06B6D4")) {
-                seedPresetPCB(activity)
-                Toast.makeText(activity, "Seeded PCB Medical Aspirant Showcase!", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            })
-
-            addView(devButton("💻 Preset: CS & Software Engineering (21 Days)", "DSA ⚡, Android Architecture 📱, AI & ML 🤖, Open Source 🛠️, linked goals & 21-day streak", Color.parseColor("#8B5CF6")) {
-                seedPresetCS(activity)
-                Toast.makeText(activity, "Seeded CS & Software Engineering Showcase!", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            })
-
-            addView(devButton("🔥 Preset: 30-Day Master Golden Streak", "100% full-month heatmap, unbroken 30-day streak, perfect habit matrix", Color.parseColor("#F59E0B")) {
-                seedPreset30DayStreak(activity)
-                Toast.makeText(activity, "Seeded 30-Day Master Golden Streak!", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            })
-
-            addView(devButton("✨ Burst Today's Focus (4h 30m Real-time Demo)", "Populates today with 4h 30m across current subjects and marks today's goals", Color.parseColor("#EC4899")) {
-                seedPresetTodayBurst(activity)
-                Toast.makeText(activity, "Populated today with 4h 30m realistic focus!", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            })
-        }
-
-        // 1. Manual Session Logger & Mocking
-        addSection("MANUAL SESSION LOGGER & MOCKING", "✍️") {
-            addView(devButton("⏱️ Adjust Focus & Break Time (Extended)", "Pick any date, add/deduct/set focus & break records with full accuracy", Color.parseColor("#38BDF8")) {
-                dialog.dismiss()
-                showAdjustTodayTimeDialog(activity, themeCoordinator, isDeveloperExtended = true)
-            })
-
-            addView(devButton("⚡ Add Custom Time (Leaderboard & Cloud Synced)", "Log custom study time directly verified & pushed to the Public Leaderboard", Color.parseColor("#10B981")) {
-                dialog.dismiss()
-                showDevCustomLeaderboardTimeDialog(activity, themeCoordinator)
-            })
-
-            addView(devButton("✍️ Custom Manual Session Builder", "Start & End Time pickers, real-time duration, custom or untagged subject") {
-                dialog.dismiss()
-                showManualSessionLoggerDialog(activity, themeCoordinator)
-            })
-
-            val ffRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(6), 0, dp(6))
-            }
-            fun ffBtn(txt: String, secs: Long) = Button(activity).apply {
-                text = txt
-                textSize = 11.5f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(themeCoordinator.primaryColor)
-                }
-                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
-                    setMargins(dp(2), 0, dp(2), 0)
-                }
-                setOnClickListener {
-                    fastForwardSession(activity, secs)
-                    Toast.makeText(activity, "Fast-forwarded $txt!", Toast.LENGTH_SHORT).show()
-                }
-            }
-            ffRow.addView(ffBtn("+5m", 300L))
-            ffRow.addView(ffBtn("+25m", 1500L))
-            ffRow.addView(ffBtn("+1h", 3600L))
-            addView(ffRow)
-
-            addView(devButton("Generate Realistic 7-Day History (Deterministic)", "Consistent habits (Math 35%, Physics 30%, Chemistry 20%, Revision 15%)") {
-                seedRealisticHistory(activity, days = 7, deterministicSeed = 707L)
-                Toast.makeText(activity, "Generated 7-day realistic logs", Toast.LENGTH_SHORT).show()
-                activity.recalculateStreak()
-                activity.statsDirty = true
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("Generate Heavy 30-Day History (Deterministic)", "Full month heatmap, natural weekend rest patterns, consistent subject roster") {
-                seedRealisticHistory(activity, days = 30, deterministicSeed = 3030L)
-                Toast.makeText(activity, "Generated 30-day realistic logs", Toast.LENGTH_SHORT).show()
-                activity.recalculateStreak()
-                activity.statsDirty = true
-                activity.tabPageCache.clear()
-            })
-        }
-
-        // 2. Planner & Habits Lab
-        addSection("PLANNER & HABITS LAB", "📋") {
-            addView(devButton("✍️ Custom Historical Planner Snapshot Builder", "Date picker, select custom goals/habits & status for ANY past date", Color.parseColor("#8B5CF6")) {
-                dialog.dismiss()
-                showCustomPlannerSnapshotLoggerDialog(activity, themeCoordinator)
-            })
-
-            addView(devButton("🌱 Seed Sample Daily Goals & Habits", "Populates 4 structured planner goals linked with subjects") {
-                seedSampleGoals(activity)
-                Toast.makeText(activity, "Seeded sample daily planner goals!", Toast.LENGTH_SHORT).show()
-                activity.refreshStatsPanel()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("🌅 Simulate Next-Day Rollover", "Snapshots today's completion status & resets habits for a new day") {
-                simulatePlannerDayRollover(activity)
-                Toast.makeText(activity, "Simulated rollover: Snapshotted today & reset habits for a new day!", Toast.LENGTH_SHORT).show()
-                activity.refreshStatsPanel()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("🔥 Seed 14-Day Realistic Habit History", "Generates 14 days of daily habit snapshots for streaks & matrices") {
-                seedRealisticHabitHistory(activity, days = 14)
-                Toast.makeText(activity, "Generated 14 days of habit history!", Toast.LENGTH_SHORT).show()
-                activity.refreshStatsPanel()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("✅ Mark All Today's Habits Completed", "Sets all current goals as done to test streaks & celebrations") {
-                markAllTodayGoals(activity, completed = true)
-                Toast.makeText(activity, "Marked all habits completed for today!", Toast.LENGTH_SHORT).show()
-                activity.refreshStatsPanel()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("🔄 Reset Today's Habits to Incomplete", "Unchecks all current goals for today") {
-                markAllTodayGoals(activity, completed = false)
-                Toast.makeText(activity, "Reset all habits to incomplete for today!", Toast.LENGTH_SHORT).show()
-                activity.refreshStatsPanel()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("🔧 Repair Historical Goals from 45m Default", "Applies current daily goal to all past days that were reset to 45m", Color.parseColor("#10B981")) {
-                val currentGoalSecs = StatsEngine.getDailyGoalSecs(activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE))
-                GoalHistoryManager.repairCorruptedHistoricalGoals(activity, currentGoalSecs)
-                activity.invalidateStatsCache()
-                activity.recalculateStreak()
-                AppToast.show(activity, "Historical goals repaired to ${currentGoalSecs / 60}m")
-                activity.refreshStatsPanel()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("🗑️ Wipe Planner & Habit History", "Clears all historical snapshots and resets active goals", Color.parseColor("#EF4444")) {
-                showThemedConfirmDialog(
-                    activity = activity,
-                    themeCoordinator = themeCoordinator,
-                    title = "Wipe Planner History?",
-                    message = "This will delete all past habit completion snapshots and reset current goals.",
-                    confirmText = "WIPE PLANNER",
-                    isDestructive = true
-                ) {
-                    wipePlannerData(activity)
-                    Toast.makeText(activity, "Planner & habit history cleared!", Toast.LENGTH_SHORT).show()
-                    activity.refreshStatsPanel()
-                    activity.tabPageCache.clear()
-                }
-            })
-        }
-
-        // 2. Database & State Management
-        addSection("DATABASE & STATE MANAGEMENT", "🗄️") {
-            val liveStatsText = TextView(activity).apply {
-                val sessionsCount = TimelineLogger.load(activity).size
-                val subjectsCount = SubjectTagManager.getAllSubjects(activity).size
-                val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-                val streak = prefs.safeInt("current_streak", 0)
-                val goalMins = prefs.safeLong("dailyGoalMinutes", 120L)
-                text = "📊 Live State:\n• Timeline Entries: $sessionsCount\n• Registered Subjects: $subjectsCount\n• Current Streak: $streak days\n• Daily Goal: ${goalMins}m"
-                setTextColor(themeCoordinator.textColor)
-                alpha = 0.85f
-                textSize = 12f
-                typeface = Typeface.MONOSPACE
-                background = themeCoordinator.createGlassChip(0x22FFFFFF.toInt(), 12f)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
-            }
-            addView(liveStatsText)
-
-            addView(devButton("Seed Preset: Standard Student (4 Subjects)", "Pre-populates Math, Physics, Chemistry, and Revision with balanced ratios") {
-                seedPresetStandardStudent(activity)
-                Toast.makeText(activity, "Seeded Standard Student preset!", Toast.LENGTH_SHORT).show()
-                activity.statsDirty = true
-                activity.recalculateStreak()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("Reset Streak to 0", "Sets streak counters and calculation dates to zero") {
-                activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
-                    .putInt("current_streak", 0)
-                    .putLong("streak_last_calculated", 0L)
-                    .apply()
-                activity.recalculateStreak()
-                Toast.makeText(activity, "Streak reset to 0", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Clear Today's Logs Only", "Removes today's focus/break entries without touching past days", Color.parseColor("#EF4444")) {
-                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit().apply {
-                    remove("${todayStr}_focus_total")
-                    remove("${todayStr}_break_total")
-                    remove("${todayStr}_focus_manual")
-                    remove("${todayStr}_break_manual")
-                }.apply()
-                TimelineLogger.deleteDay(activity, todayStr)
-                SubjectTagManager.clearTodaySubjectDurations(activity, todayStr)
-                activity.statsDirty = true
-                activity.recalculateStreak()
-                Toast.makeText(activity, "Cleared today's entries", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Wipe Custom Subjects", "Removes user-created subjects and restores defaults") {
-                activity.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE).edit()
-                    .putString("custom_subjects_json", "[]")
-                    .apply()
-                Toast.makeText(activity, "Restored default subjects", Toast.LENGTH_SHORT).show()
-                activity.statsDirty = true
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("Wipe All Local Database Logs", "Completely erases timeline and resets all statistics", Color.parseColor("#EF4444")) {
-                showThemedConfirmDialog(
-                    activity = activity,
-                    themeCoordinator = themeCoordinator,
-                    title = "Wipe Entire Database?",
-                    message = "This will permanently delete all local timeline sessions, calendar history, and subject counters.",
-                    confirmText = "WIPE EVERYTHING",
-                    isDestructive = true
-                ) {
-                    TimelineLogger.importRaw(activity, "[]")
-                    val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-                    val editor = prefs.edit()
-                    for (k in prefs.all.keys) {
-                        if (k.endsWith("_focus_total") || k.endsWith("_break_total") || k.startsWith("subject_")) {
-                            editor.remove(k)
-                        }
-                    }
-                    editor.putInt("current_streak", 0).apply()
-                    activity.statsDirty = true
-                    activity.recalculateStreak()
-                    activity.tabPageCache.clear()
-                    Toast.makeText(activity, "Database wiped cleanly", Toast.LENGTH_LONG).show()
-                }
-            })
-        }
-
-        // 2B. Guide Nudges Testing
-        addSection("GUIDE NUDGES TESTING", "💡") {
-            addView(devButton("Reset All Nudge Flags & Unmute", "Clears all nudge_shown_* flags, cooldowns, and unmutes tips", Color.parseColor("#10B981")) {
-                AppGuideHelper.resetAllNudgeFlags(activity)
-                Toast.makeText(activity, "All guide nudge flags & cooldowns reset!", Toast.LENGTH_SHORT).show()
-            })
-
-            for (item in AppGuideHelper.getAllNudgeTestItems()) {
-                addView(devButton("Trigger: ${item.label}", item.description) {
-                    dialog.dismiss()
-                    AppGuideHelper.triggerNudgeById(activity, item.id, force = true)
-                })
-            }
-        }
-
-        // 3. Sync & Cloud Conflict Simulation
-        addSection("SYNC & CLOUD CONFLICT SIMULATION", "☁️") {
-            addView(devButton("Simulate Remote Cloud Conflict", "Triggers the 3-option conflict resolution dialog with a mock newer cloud snapshot", Color.parseColor("#F59E0B")) {
-                dialog.dismiss()
-                simulateCloudConflict(activity)
-            })
-
-            addView(devButton("Force Immediate Cloud Push", "Uploads current local state directly to cloud storage") {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    val success = CloudSyncManager.syncDataToCloud(activity, force = true)
-                    activity.runOnUiThread {
-                        Toast.makeText(activity, if (success) "Cloud push succeeded" else "Cloud push failed (Check network/login)", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            })
-
-            addView(devButton("Force Cloud Pull & Restore", "Downloads and overwrites with latest cloud copy") {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    val success = CloudSyncManager.restoreDataFromCloud(activity)
-                    activity.runOnUiThread {
-                        if (success) {
-                            Toast.makeText(activity, "Cloud restored successfully", Toast.LENGTH_SHORT).show()
-                            activity.tabPageCache.clear()
-                            activity.recreate()
-                        } else {
-                            Toast.makeText(activity, "No cloud backup found or pull failed", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            })
-        }
-
-        // 4. Notifications & Celebration Triggers
-        addSection("NOTIFICATIONS & CELEBRATION TRIGGERS", "🎉") {
-            addView(devButton("Trigger Goal Celebration Banner", "Launches the interactive particle confetti celebration modal") {
-                dialog.dismiss()
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    CelebrationEngine.showCelebrationDialog(activity, isGoalAchieved = true, streak = 5)
-                }, 150)
-            })
-
-            addView(devButton("Trigger Streak Level-Up Animation (N -> N+1)", "Launches animated count-up popup with tier borders") {
-                val tiers = arrayOf(
-                    "Starter Streak (Day 4 -> 5)",
-                    "Bronze Streak (Day 7 -> 8)",
-                    "Silver Streak (Day 14 -> 15)",
-                    "Gold Streak (Day 21 -> 22)",
-                    "Diamond Streak (Day 28 -> 29)",
-                    "Fire Streak (Day 50 -> 51)",
-                    "Century Streak (Day 100 -> 101)"
-                )
-                val streaks = arrayOf(
-                    Pair(4, 5),
-                    Pair(7, 8),
-                    Pair(14, 15),
-                    Pair(21, 22),
-                    Pair(28, 29),
-                    Pair(50, 51),
-                    Pair(100, 101)
-                )
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle("Select Streak to Preview (N -> N+1)")
-                    .setItems(tiers) { d, which ->
-                        d.dismiss()
-                        dialog.dismiss()
-                        val (oldS, newS) = streaks[which]
-                        StreakUpAnimationDialog.show(activity, oldStreak = oldS, newStreak = newS)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            })
-
-            addView(devButton("Trigger Milestone Streak Banner", "Preview special milestone celebrations (7, 14, 21, 28, 50, 100 days)") {
-                dialog.dismiss()
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    showStreakTestPicker(activity)
-                }, 150)
-            })
-
-                        addView(devButton("Test Festival Notifications & Variations", "Preview Diwali, Holi, Eid, Christmas, etc. in status bar") {
-                showFestivalTestPicker(activity)
-            })
-
-                        addView(devButton("Trigger Evening Goal Reminder", "Fires the daily goal notification based on today's progress") {
-                val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-                val focus = prefs.getLong("${todayStr}_focus_total", 0L) + prefs.getLong("accumulatedStudy", 0L)
-                val goal = prefs.getLong("${todayStr}_goal_secs", prefs.getLong("daily_goal_secs", 7200L))
-
-                val openIntent = Intent(activity, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                val openPending = PendingIntent.getActivity(
-                    activity, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-
-                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val notif = NotificationCompat.Builder(activity, GoalReminderScheduler.CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_flame)
-                    .setContentTitle(activity.getString(R.string.goal_reminder_title))
-                    .setContentText(activity.getString(R.string.goal_reminder_text, focus / 3600, (focus % 3600) / 60, activity.getString(R.string.duration_h_m, goal / 3600, (goal % 3600) / 60)))
-                    .setAutoCancel(true)
-                    .setSound(soundUri)
-                    .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(NotificationCompat.CATEGORY_EVENT)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setContentIntent(openPending)
-                    .build()
-
-                val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NotificationHelper.NOTIFICATION_ID_GOAL_REMINDER, notif)
-                Toast.makeText(activity, "Fired Daily Goal Reminder notification!", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Trigger Session Complete Notification", "Fires timer countdown finished heads-up alert") {
-                val openIntent = Intent(activity, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                val openPending = PendingIntent.getActivity(
-                    activity, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val notif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_COMPLETION)
-                    .setSmallIcon(R.drawable.ic_flame)
-                    .setContentTitle("Study Session Complete")
-                    .setContentText("Great job! Your focus countdown finished successfully.")
-                    .setAutoCancel(true)
-                    .setSound(soundUri)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(NotificationCompat.CATEGORY_EVENT)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setContentIntent(openPending)
-                    .build()
-
-                val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NotificationHelper.NOTIFICATION_ID_COMPLETION, notif)
-                Toast.makeText(activity, "Fired Session Complete notification!", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Trigger Inactivity / Auto-Pause Alert", "Fires study timer inactivity check notification") {
-                val openIntent = Intent(activity, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                val openPending = PendingIntent.getActivity(
-                    activity, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val notif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_INACTIVITY)
-                    .setSmallIcon(R.drawable.ic_flame)
-                    .setContentTitle("Are you still studying?")
-                    .setContentText("StudyTimer was paused due to inactivity. Tap to resume your session.")
-                    .setAutoCancel(true)
-                    .setSound(soundUri)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(NotificationCompat.CATEGORY_EVENT)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setContentIntent(openPending)
-                    .build()
-
-                val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.notify(NotificationHelper.NOTIFICATION_ID_INACTIVITY_CHECK, notif)
-                Toast.makeText(activity, "Fired Inactivity Alert notification!", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Trigger Haptic Pulse", "Fires study completion haptic vibration waveform") {
-                try {
-                    activity.window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                } catch (_: Exception) {}
-            })
-        }
-
-        // 5. UI & Theme Overrides
-                // 5. App Blocker & Focus Shield Lab
-        addSection("APP BLOCKER & FOCUS SHIELD LAB", "🛡️") {
-            addView(devButton("Launch Blocker Overlay Simulation", "Tests the full-screen psychological shield for Instagram", Color.parseColor("#EC4899")) {
-                dialog.dismiss()
-                val intent = Intent(activity, BlockerOverlayActivity::class.java).apply {
-                    putExtra(BlockerOverlayActivity.EXTRA_BLOCKED_PACKAGE, "com.instagram.android")
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                activity.startActivity(intent)
-            })
-
-            addView(devButton("Seed Mock Distracting Apps List", "Populates Instagram, YouTube, X, Reddit in blocked packages list", Color.parseColor("#8B5CF6")) {
-                val mockBlocked = setOf(
-                    "com.instagram.android",
-                    "com.google.android.youtube",
-                    "com.twitter.android",
-                    "com.reddit.frontpage",
-                    "com.zhiliaoapp.musically"
-                )
-                AppBlockerManager.setBlockedPackages(activity, mockBlocked)
-                AppBlockerManager.setEnabled(activity, true)
-                Toast.makeText(activity, "Seeded 5 mock distracting apps & enabled blocker!", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Toggle Blocker Shield (On / Off)", "Quickly arms or disarms the background focus shield") {
-                val newState = !AppBlockerManager.isEnabled(activity)
-                AppBlockerManager.setEnabled(activity, newState)
-                Toast.makeText(activity, if (newState) "Focus Shield Armed" else "Focus Shield Disarmed", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Check Blocker Permissions", "Verifies Usage Stats & System Overlay permission status") {
-                val hasUsage = AppBlockerManager.hasUsageStatsPermission(activity)
-                val hasOverlay = AppBlockerManager.hasOverlayPermission(activity)
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle("App Blocker Permissions")
-                    .setMessage("• Usage Stats Access: ${if (hasUsage) "GRANTED" else "NOT GRANTED"}\n• Display Over Other Apps: ${if (hasOverlay) "GRANTED" else "NOT GRANTED"}")
-                    .setPositiveButton("OK", null)
-                    .show()
-            })
-        }
-
-        // 6. Exam Countdown Lab
-        addSection("EXAM COUNTDOWN LAB", "⏳") {
-            addView(devButton("Seed 3 Sample Exam Countdowns", "Populates JEE Main/Finals (14d), Semester Exam (45d), Entrance (90d)", Color.parseColor("#10B981")) {
-                val cal = Calendar.getInstance()
-                val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                
-                cal.add(Calendar.DAY_OF_YEAR, 14)
-                val exam1Date = df.format(cal.time)
-                val exam1Ts = cal.timeInMillis
-
-                cal.add(Calendar.DAY_OF_YEAR, 31)
-                val exam2Date = df.format(cal.time)
-                val exam2Ts = cal.timeInMillis
-
-                cal.add(Calendar.DAY_OF_YEAR, 45)
-                val exam3Date = df.format(cal.time)
-                val exam3Ts = cal.timeInMillis
-
-                val sampleExams = listOf(
-                    ExamCountdown(id = "exam_mock_1", title = "Final Semester Examinations", targetDateStr = exam1Date, targetTimestampMs = exam1Ts, colorHex = "#38BDF8", notes = "Cover entire semester syllabus"),
-                    ExamCountdown(id = "exam_mock_2", title = "National Entrance Test", targetDateStr = exam2Date, targetTimestampMs = exam2Ts, colorHex = "#F59E0B", notes = "Speed drills and mock tests"),
-                    ExamCountdown(id = "exam_mock_3", title = "Board & Certification Exam", targetDateStr = exam3Date, targetTimestampMs = exam3Ts, colorHex = "#10B981", notes = "Comprehensive revision")
-                )
-                ExamCountdownManager.saveExams(activity, sampleExams)
-                Toast.makeText(activity, "Seeded 3 upcoming exam countdowns!", Toast.LENGTH_SHORT).show()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("Simulate Exam Day (0 Days Left)", "Sets an exam date to today to test 'Today / Exam Day' urgency badge", Color.parseColor("#EF4444")) {
-                val cal = Calendar.getInstance()
-                val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val todayStr = df.format(cal.time)
-                val todayExam = listOf(
-                    ExamCountdown(id = "exam_today_test", title = "Physics Major Exam (Today!)", targetDateStr = todayStr, targetTimestampMs = cal.timeInMillis, colorHex = "#EF4444", notes = "Exam takes place today")
-                )
-                ExamCountdownManager.saveExams(activity, todayExam)
-                Toast.makeText(activity, "Set exam countdown to Today!", Toast.LENGTH_SHORT).show()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("Clear All Exam Countdowns", "Removes all saved exam targets from the planner", Color.parseColor("#64748B")) {
-                ExamCountdownManager.saveExams(activity, emptyList())
-                Toast.makeText(activity, "Cleared all exam countdowns", Toast.LENGTH_SHORT).show()
-                activity.tabPageCache.clear()
-            })
-        }
-
-        // 7. Lecture Timetable Lab
-        addSection("LECTURE & TIMETABLE LAB", "📅") {
-            addView(devButton("Seed Weekly Lecture Timetable", "Adds Physics (09:00), Calculus (11:30), Chemistry (14:00) schedule", Color.parseColor("#6366F1")) {
-                val sampleLectures = JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("id", "lec_dev_1")
-                        put("title", "Physics Lecture")
-                        put("startTime", "09:00")
-                        put("endTime", "10:30")
-                        put("enabled", true)
-                        put("subjectId", "physics")
-                    })
-                    put(JSONObject().apply {
-                        put("id", "lec_dev_2")
-                        put("title", "Calculus & Linear Algebra")
-                        put("startTime", "11:30")
-                        put("endTime", "13:00")
-                        put("enabled", true)
-                        put("subjectId", "math")
-                    })
-                    put(JSONObject().apply {
-                        put("id", "lec_dev_3")
-                        put("title", "Organic Chemistry Lab")
-                        put("startTime", "14:00")
-                        put("endTime", "15:30")
-                        put("enabled", true)
-                        put("subjectId", "chemistry")
-                    })
-                }
-                activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
-                    .putString("lecture_schedules_json", sampleLectures.toString())
-                    .putBoolean("lecture_mode_enabled", true)
-                    .apply()
-                LectureScheduleScheduler.scheduleAll(activity)
-                Toast.makeText(activity, "Seeded 3 weekly lectures & armed scheduler!", Toast.LENGTH_SHORT).show()
-                activity.tabPageCache.clear()
-            })
-
-            addView(devButton("Trigger Class Start Notification", "Dispatches class schedule starting alert immediately") {
-                val intent = Intent(activity, LectureScheduleReceiver::class.java).apply {
-                    action = LectureScheduleReceiver.ACTION_LECTURE_START
-                }
-                activity.sendBroadcast(intent)
-                Toast.makeText(activity, "Broadcasted Lecture Start event!", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Clear Lecture Schedules", "Wipes all scheduled lecture items", Color.parseColor("#64748B")) {
-                activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
-                    .putString("lecture_schedules_json", "[]")
-                    .apply()
-                LectureScheduleScheduler.cancelAll(activity)
-                Toast.makeText(activity, "Cleared all lecture schedules", Toast.LENGTH_SHORT).show()
-                activity.tabPageCache.clear()
-            })
-        }
-
-        // 8. Updates, Widgets & Scorecard Lab
-        addSection("UPDATES, WIDGETS & SCORECARD LAB", "🚀") {
-            addView(devButton("🚀 Launch Welcome Onboarding Wizard", "Previews the redesigned 3-step setup (Name, Focus Area, Goal & Timer)", Color.parseColor("#38BDF8")) {
-                dialog.dismiss()
-                activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit().putBoolean("has_completed_onboarding_v2", false).apply()
-                OnboardingDialogHelper.showOnboardingIfNeeded(activity)
-            })
-
-            addView(devButton("Simulate 'Update Available' Dialog", "Previews the in-app update prompt with release notes and download CTA", Color.parseColor("#38BDF8")) {
-                dialog.dismiss()
-                val mockUpdate = UpdateInfo(
-                    versionCode = 999,
-                    versionName = "3.0.0-PRO",
-                    url = "https://studytimer.site/?download=true",
-                    apkUrl = "https://raw.githubusercontent.com/JAIstudio-source/StudyTimer/main/StudyTimer-release.apk",
-                    releaseNotes = "• Brand new Festival Notifications system with personalized wishes\n• Enhanced App Blocker Focus Shield with instant audio silencing\n• Expanded Exam Countdowns & Planner Timetable\n• Improved battery efficiency & seamless cloud sync"
-                )
-                activity.showUpdateAvailableDialog(mockUpdate)
-            })
-
-            addView(devButton("Force Home Screen Widget Refresh", "Broadcasts immediate update intent to all pinned StudyTimer widgets", Color.parseColor("#10B981")) {
-                StudyWidgetProvider.refresh(activity)
-                val intent = Intent(activity, StudyWidgetProvider::class.java).apply {
-                    action = android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                }
-                activity.sendBroadcast(intent)
-                Toast.makeText(activity, "Widget refresh broadcast dispatched!", Toast.LENGTH_SHORT).show()
-            })
-
-            addView(devButton("Preview Shareable Study Scorecard", "Launches graphic scorecard export modal with current stats", Color.parseColor("#EC4899")) {
-                dialog.dismiss()
-                activity.showStudyScorecardExportDialog()
-            })
-        }
-
-        // 8a. Stress Testing & Anti-Cheat Audit Lab
-        addSection("STRESS TESTING & ANTI-CHEAT AUDIT LAB", "🧪") {
-            addView(devButton("⚡ Run UI Carousel Storm (20 Transitions)", "Spams all main panels rapidly to verify 0 layout crashes or memory leaks", Color.parseColor("#38BDF8")) {
-                dialog.dismiss()
-                runUiChaosStorm(activity)
-            })
-            addView(devButton("🎯 Run Planner Filter Tab Stress (12 Cycles)", "Spams [All], [Remaining], and [Done] filter tabs and Day-Off views", Color.parseColor("#EC4899")) {
-                dialog.dismiss()
-                runPlannerTabStress(activity)
-            })
-            addView(devButton("⏱️ Run Timer State Machine Spam (15 Cycles)", "Spams Start, Pause, Resume, and Stop transitions to test thread safety", Color.parseColor("#F59E0B")) {
-                dialog.dismiss()
-                runTimerRapidStress(activity)
-            })
-            addView(devButton("💥 Run Complete Chaos Gauntlet", "Sequentially executes Timer Spam, Planner Stress, and UI Carousel with live HUD", Color.parseColor("#8B5CF6")) {
-                dialog.dismiss()
-                runChaosGauntlet(activity, themeCoordinator)
-            })
-            addView(devButton("🧪 Toggle Test Persona (Real Account ↔ Test Pilot)", "Safe sandbox mode: backs up your real identity and switches to Test Pilot", Color.parseColor("#8B5CF6")) {
-                toggleTestPersona(activity)
-            })
-            addView(devButton("🛡️ Run Live Anti-Cheat & Leaderboard Audit", "Verifies timeline integrity, manual log rejection, and authentic timer seconds", Color.parseColor("#06B6D4")) {
-                showLiveLeaderboardAuditDialog(activity, themeCoordinator)
-            })
-            addView(devButton("🌙 Simulate Midnight Rollover", "Fast-forwards system day detection to trigger goal resets and streak calculation", Color.parseColor("#6366F1")) {
-                simulateMidnightRollover(activity)
-            })
-            addView(devButton("🧹 Reset Today's Focus & Leaderboard Score", "Resets today's focus to 0m and clears leaderboard entry without corrupting streaks", Color.parseColor("#EF4444")) {
-                resetTodaySessions(activity)
-            })
-        }
-
-        // 8b. System Broadcasts & Outage Lab
-        addSection("SYSTEM BROADCASTS & OUTAGE ALERTS", "📢") {
-            addView(devButton("📢 Broadcast Announcement Composer", "Compose, preview, and dispatch announcements or server error notices", Color.parseColor("#EC4899")) {
-                dialog.dismiss()
-                showBroadcastComposerDialog(activity, themeCoordinator)
-            })
-
-            addView(devButton("🚨 Simulate Force Update (Hard Blocking)", "Tests the non-dismissable hard-blocking critical update dialog", Color.parseColor("#EF4444")) {
-                dialog.dismiss()
-                val mockForceUpdate = UpdateInfo(
-                    versionCode = 999,
-                    versionName = "4.0.0-CRITICAL",
-                    url = "https://studytimer.site/?download=true",
-                    apkUrl = "https://raw.githubusercontent.com/JAIstudio-source/StudyTimer/main/StudyTimer-release.apk",
-                    releaseNotes = "• Critical Security & Database Compatibility Update\n• Older versions are permanently deprecated\n• Update required to proceed",
-                    minSupportedVersionCode = 999,
-                    forceUpdate = true
-                )
-                activity.systemDialogHelper.showUpdateAvailableDialog(mockForceUpdate, isForce = true)
-            })
-
-            addView(devButton("⚡ Simulate Emergency Outage Notice", "Previews a high-priority system error banner on screen", Color.parseColor("#F59E0B")) {
-                dialog.dismiss()
-                val mockNotice = BroadcastMessage(
-                    id = "emergency_test_${System.currentTimeMillis()}",
-                    title = "Database Upgrades Underway",
-                    message = "We are currently running database index maintenance. Cloud sync will automatically resume in 20 minutes. All local sessions are completely safe.",
-                    type = "warning",
-                    canDismiss = true,
-                    actionUrl = "https://studytimer.site",
-                    actionText = "System Status"
-                )
-                activity.systemDialogHelper.showBroadcastDialog(mockNotice)
-            })
-
-            addView(devButton("🗑️ Deactivate Active Cloud Broadcast", "Deactivates any active broadcast stored in Supabase", Color.parseColor("#64748B")) {
-                deactivateBroadcastInSupabase(activity) { success, msg ->
-                    AppToast.show(activity, msg)
-                }
-            })
-        }
-
-        addSection("UI & EDGE CASE PREVIEWS", "🎨") {
-            addView(devButton("Force Toggle AMOLED / Light Mode", "Instantly swaps color matrix between pitch black and light") {
-                val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-                val current = prefs.getString("activeBgMode", "OLED")
-                val next = if (current == "LIGHT") "OLED" else "LIGHT"
-                prefs.edit().putString("activeBgMode", next).apply()
-                themeCoordinator.applyThemeCoordinates()
-                activity.tabPageCache.clear()
-                dialog.dismiss()
-                activity.recreate()
-            })
-
-            addView(devButton("Inject Max-Length Subject Names", "Creates extra-long named subject to test legend & chart clipping") {
-                val subPrefs = activity.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE)
-                val customJson = subPrefs.getString("custom_subjects_json", "[]") ?: "[]"
-                val arr = org.json.JSONArray(customJson)
-                val longSubject = JSONObject().apply {
-                    put("id", "custom_long_${System.currentTimeMillis()}")
-                    put("name", "Advanced Quantum Thermodynamics & Electro-Optics Lab II")
-                    put("iconEmoji", "")
-                    put("colorHex", "#EC4899")
-                }
-                arr.put(longSubject)
-                subPrefs.edit().putString("custom_subjects_json", arr.toString()).apply()
-                Toast.makeText(activity, "Inserted long subject name test", Toast.LENGTH_SHORT).show()
-                activity.statsDirty = true
-                activity.tabPageCache.clear()
-            })
-        }
-
         scroll.addView(content)
         root.addView(scroll)
+
+        data class DevItem(
+            val category: String,
+            val group: String,
+            val title: String,
+            val subtitle: String,
+            val color: Int = themeCoordinator.primaryColor,
+            val onClick: () -> Unit
+        )
+
+        val items = mutableListOf<DevItem>()
+        fun addItem(category: String, group: String, title: String, subtitle: String, color: Int = themeCoordinator.primaryColor, onClick: () -> Unit) {
+            items.add(DevItem(category, group, title, subtitle, color, onClick))
+        }
+
+        // --- TIMER TAB ---
+        addItem("TIMER", "LIVE CONTROLS", "⏱️ Live Timer Runner / Time-Jump", "Start or jump live Stopwatch, Pomodoro, or Break to any HH:MM:SS", Color.parseColor("#10B981")) {
+            dialog.dismiss()
+            showLiveTimerRunnerDialog(activity, themeCoordinator)
+        }
+        addItem("TIMER", "LIVE CONTROLS", "⏳ Jump Lecture Timer to 10s Remaining", "Starts a live Lecture countdown with 10s left to test extend/end", Color.parseColor("#6366F1")) {
+            dialog.dismiss()
+            val intent = Intent(activity, TimerService::class.java).apply {
+                action = TimerService.ACTION_START_LECTURE
+                putExtra(TimerService.EXTRA_LECTURE_TITLE, "Dev Test Lecture")
+                putExtra(TimerService.EXTRA_LECTURE_SUBJECT_ID, SubjectTagManager.getSelectedSubject(activity).id)
+                putExtra(TimerService.EXTRA_LECTURE_REMAINING_SECS, 10L)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                activity.startForegroundService(intent)
+            } else {
+                activity.startService(intent)
+            }
+            activity.navigateToPanel(AppPanel.FOCUS)
+            Toast.makeText(activity, "⏳ Lecture started with 10s remaining!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("TIMER", "LIVE CONTROLS", "💤 Trigger Real 3.5h Inactivity Check", "Fires inactivity confirmation window on active running timer", Color.parseColor("#F59E0B")) {
+            triggerRealInactivityCheck(activity)
+        }
+        addItem("TIMER", "SESSION INJECTION", "⏱️ Adjust Focus & Break Time (Extended)", "Pick any date to Add, Deduct, or Set focus & break totals", Color.parseColor("#38BDF8")) {
+            dialog.dismiss()
+            showAdjustTodayTimeDialog(activity, themeCoordinator, isDeveloperExtended = true)
+        }
+        addItem("TIMER", "SESSION INJECTION", "⚡ Add Custom Time (Leaderboard Synced)", "Log custom study time directly pushed to Public Leaderboard", Color.parseColor("#10B981")) {
+            dialog.dismiss()
+            showDevCustomLeaderboardTimeDialog(activity, themeCoordinator)
+        }
+        addItem("TIMER", "SESSION INJECTION", "✍️ Custom Manual Session Builder", "Start & End Time pickers with real-time duration & subject", Color.parseColor("#8B5CF6")) {
+            dialog.dismiss()
+            showManualSessionLoggerDialog(activity, themeCoordinator)
+        }
+        addItem("TIMER", "SESSION INJECTION", "+45m Authentic Timer Session", "Injects 45m STUDYING block & syncs to Leaderboard", Color.parseColor("#10B981")) {
+            injectLiveTimerSession(activity, 45L, isManual = false)
+            refreshLiveStats()
+        }
+        addItem("TIMER", "SESSION INJECTION", "+45m Manual Focus Session", "Injects 45m MANUAL_FOCUS block (anti-cheat blocked)", Color.parseColor("#F59E0B")) {
+            injectLiveTimerSession(activity, 45L, isManual = true)
+            refreshLiveStats()
+        }
+        addItem("TIMER", "SESSION INJECTION", "-15m Trim Today's Latest Session", "Deducts 15m from TimelineLogger, prefs & Leaderboard", Color.parseColor("#EF4444")) {
+            trimLiveLatestSession(activity, 15L)
+            refreshLiveStats()
+        }
+        addItem("TIMER", "STRESS", "⏱️ Run Timer State Machine Spam (15 Cycles)", "Spams Start, Pause, Resume, Stop for thread safety", Color.parseColor("#F59E0B")) {
+            dialog.dismiss()
+            runTimerRapidStress(activity)
+        }
+
+        // --- STREAKS & DATA TAB ---
+        addItem("DATA", "STREAK & GOAL TESTING", "🎯 Quick Daily Goal (1m / 5m / 120m)", "Cycles daily goal so you can cross 100% with a live timer", Color.parseColor("#EC4899")) {
+            val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val cur = prefs.safeLong("dailyGoalMinutes", 120L)
+            val next = when (cur) { 1L -> 5L; 5L -> 120L; else -> 1L }
+            prefs.edit().putLong("dailyGoalMinutes", next).putLong("daily_goal_secs", next * 60L).apply()
+            activity.invalidateStatsCache()
+            activity.statsDirty = true
+            activity.tabPageCache.clear()
+            activity.refreshStatsPanel()
+            refreshLiveStats()
+            Toast.makeText(activity, "🎯 Daily Goal set to ${next}m", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "STREAK & GOAL TESTING", "❄️ Simulate Missed Yesterday + Streak Rescue", "Creates a 1-day gap and opens StreakRescueDialog", Color.parseColor("#38BDF8")) {
+            dialog.dismiss()
+            simulateStreakRescueFlow(activity)
+        }
+        addItem("DATA", "STREAK & GOAL TESTING", "🌙 Simulate Midnight Rollover", "Backdates reset date and triggers new-day goal & streak logic", Color.parseColor("#6366F1")) {
+            simulateMidnightRollover(activity)
+            refreshLiveStats()
+        }
+        addItem("DATA", "STREAK & GOAL TESTING", "Reset Streak to 0", "Sets streak counters and calculation dates to zero", Color.parseColor("#64748B")) {
+            activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
+                .putInt("current_streak", 0)
+                .putLong("streak_last_calculated", 0L)
+                .apply()
+            activity.invalidateStatsCache()
+            activity.recalculateStreak()
+            activity.tabPageCache.clear()
+            refreshLiveStats()
+            Toast.makeText(activity, "Streak reset to 0", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "✨ Burst Today's Focus (4h 30m)", "Populates today with 4h 30m across current subjects", Color.parseColor("#EC4899")) {
+            seedPresetTodayBurst(activity)
+            refreshLiveStats()
+            Toast.makeText(activity, "Populated today with 4h 30m realistic focus!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "🔬 Preset: PCM Engineering (21 Days)", "Math, Physics, Chemistry, JEE Mock Drills + 21d streak", Color.parseColor("#10B981")) {
+            seedPresetPCM(activity)
+            refreshLiveStats()
+            Toast.makeText(activity, "Seeded PCM Engineering Showcase!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "🩺 Preset: PCB Medical (21 Days)", "Biology, Chemistry, Physics, NEET Drills + 21d streak", Color.parseColor("#06B6D4")) {
+            seedPresetPCB(activity)
+            refreshLiveStats()
+            Toast.makeText(activity, "Seeded PCB Medical Showcase!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "💻 Preset: CS & Software (21 Days)", "DSA, Android Architecture, AI & ML, Open Source + 21d streak", Color.parseColor("#8B5CF6")) {
+            seedPresetCS(activity)
+            refreshLiveStats()
+            Toast.makeText(activity, "Seeded CS & Software Showcase!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "🔥 Preset: 30-Day Master Golden Streak", "Full-month heatmap, unbroken 30-day streak & habit matrix", Color.parseColor("#F59E0B")) {
+            seedPreset30DayStreak(activity)
+            refreshLiveStats()
+            Toast.makeText(activity, "Seeded 30-Day Master Golden Streak!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "Seed Preset: Standard Student (14 Days)", "Generates 14-day Standard Student history (Math, Phys, Chem, Rev)") {
+            seedPresetStandardStudent(activity)
+            refreshLiveStats()
+            Toast.makeText(activity, "Seeded 14-day Standard Student history!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "Generate 7-Day Realistic History", "Deterministic 7-day consistent subject roster") {
+            seedRealisticHistory(activity, days = 7, deterministicSeed = 707L)
+            refreshLiveStats()
+            Toast.makeText(activity, "Generated 7-day realistic logs", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "SHOWCASE PRESETS", "Generate 30-Day Heavy History", "Deterministic 30-day full month heatmap & weekend patterns") {
+            seedRealisticHistory(activity, days = 30, deterministicSeed = 3030L)
+            refreshLiveStats()
+            Toast.makeText(activity, "Generated 30-day realistic logs", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "RESET & CLEANUP", "🧹 Clear Today's Logs & Leaderboard", "Resets today's focus, break, timeline, subjects & leaderboard to 0m", Color.parseColor("#EF4444")) {
+            resetTodaySessions(activity)
+            refreshLiveStats()
+        }
+        addItem("DATA", "RESET & CLEANUP", "Wipe Custom Subjects", "Removes user-created subjects and restores defaults", Color.parseColor("#F59E0B")) {
+            activity.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE).edit()
+                .putString("custom_subjects_json", "[]")
+                .apply()
+            activity.invalidateStatsCache()
+            activity.statsDirty = true
+            activity.tabPageCache.clear()
+            refreshLiveStats()
+            Toast.makeText(activity, "Restored default subjects", Toast.LENGTH_SHORT).show()
+        }
+        addItem("DATA", "RESET & CLEANUP", "🗑️ Wipe All Local Database Logs", "Permanently deletes all timeline logs, history & counters", Color.parseColor("#EF4444")) {
+            showThemedConfirmDialog(
+                activity = activity,
+                themeCoordinator = themeCoordinator,
+                title = "Wipe Entire Database?",
+                message = "This will permanently delete all local timeline sessions, calendar history, and subject counters.",
+                confirmText = "WIPE EVERYTHING",
+                isDestructive = true
+            ) {
+                TimelineLogger.importRaw(activity, "[]")
+                TimelineLogger.invalidate()
+                val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                for (k in prefs.all.keys) {
+                    if (k.endsWith("_focus_total") || k.endsWith("_break_total") || k.endsWith("_focus_manual") || k.endsWith("_break_manual") || k.startsWith("subject_")) {
+                        editor.remove(k)
+                    }
+                }
+                editor.putInt("current_streak", 0)
+                    .putLong("accumulatedStudy", 0L)
+                    .putLong("currentBreakSeconds", 0L)
+                    .apply()
+                activity.accumulatedStudy = 0L
+                activity.currentBreakSeconds = 0L
+                activity.invalidateStatsCache()
+                activity.statsDirty = true
+                activity.recalculateStreak()
+                activity.tabPageCache.clear()
+                activity.refreshStatsPanel()
+                StudyWidgetProvider.refresh(activity)
+                refreshLiveStats()
+                Toast.makeText(activity, "Database wiped cleanly", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        // --- PLANNER & UI TAB ---
+        addItem("PLANNER", "PLANNER & HABITS", "✍️ Custom Historical Planner Snapshot", "Pick any past date and edit goals/habits completion", Color.parseColor("#8B5CF6")) {
+            dialog.dismiss()
+            showCustomPlannerSnapshotLoggerDialog(activity, themeCoordinator)
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "🌱 Seed Sample Daily Goals & Habits", "Populates 4 structured planner goals linked with subjects") {
+            seedSampleGoals(activity)
+            activity.refreshStatsPanel()
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Seeded sample daily planner goals!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "🌅 Simulate Next-Day Planner Rollover", "Snapshots today's status & resets habits for a new day") {
+            simulatePlannerDayRollover(activity)
+            activity.refreshStatsPanel()
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Simulated planner rollover!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "🔥 Seed 14-Day Habit History", "Generates 14 days of habit snapshots for streak matrices") {
+            seedRealisticHabitHistory(activity, days = 14)
+            activity.refreshStatsPanel()
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Generated 14 days of habit history!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "✅ Mark All Today's Habits Done", "Sets all current goals completed to test celebrations") {
+            markAllTodayGoals(activity, completed = true)
+            activity.refreshStatsPanel()
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Marked all habits completed!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "🔄 Reset Today's Habits Incomplete", "Unchecks all current goals for today") {
+            markAllTodayGoals(activity, completed = false)
+            activity.refreshStatsPanel()
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Reset all habits to incomplete!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "🔧 Repair Historical Goals (45m Bug)", "Applies current daily goal to past days reset to 45m", Color.parseColor("#10B981")) {
+            val currentGoalSecs = StatsEngine.getDailyGoalSecs(activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE))
+            GoalHistoryManager.repairCorruptedHistoricalGoals(activity, currentGoalSecs)
+            activity.invalidateStatsCache()
+            activity.recalculateStreak()
+            activity.refreshStatsPanel()
+            activity.tabPageCache.clear()
+            AppToast.show(activity, "Historical goals repaired to ${currentGoalSecs / 60}m")
+        }
+        addItem("PLANNER", "PLANNER & HABITS", "🗑️ Wipe Planner & Habit History", "Clears all historical snapshots and resets active goals", Color.parseColor("#EF4444")) {
+            showThemedConfirmDialog(
+                activity = activity,
+                themeCoordinator = themeCoordinator,
+                title = "Wipe Planner History?",
+                message = "This will delete all past habit completion snapshots and reset current goals.",
+                confirmText = "WIPE PLANNER",
+                isDestructive = true
+            ) {
+                wipePlannerData(activity)
+                activity.refreshStatsPanel()
+                activity.tabPageCache.clear()
+                Toast.makeText(activity, "Planner & habit history cleared!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        addItem("PLANNER", "EXAM COUNTDOWNS", "⏳ Seed 3 Sample Exam Countdowns", "Populates Finals (14d), Entrance (45d), Certification (90d)", Color.parseColor("#10B981")) {
+            val cal = Calendar.getInstance()
+            val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            cal.add(Calendar.DAY_OF_YEAR, 14)
+            val exam1Date = df.format(cal.time)
+            val exam1Ts = cal.timeInMillis
+            cal.add(Calendar.DAY_OF_YEAR, 31)
+            val exam2Date = df.format(cal.time)
+            val exam2Ts = cal.timeInMillis
+            cal.add(Calendar.DAY_OF_YEAR, 45)
+            val exam3Date = df.format(cal.time)
+            val exam3Ts = cal.timeInMillis
+            val sampleExams = listOf(
+                ExamCountdown(id = "exam_mock_1", title = "Final Semester Examinations", targetDateStr = exam1Date, targetTimestampMs = exam1Ts, colorHex = "#38BDF8", notes = "Cover entire semester syllabus"),
+                ExamCountdown(id = "exam_mock_2", title = "National Entrance Test", targetDateStr = exam2Date, targetTimestampMs = exam2Ts, colorHex = "#F59E0B", notes = "Speed drills and mock tests"),
+                ExamCountdown(id = "exam_mock_3", title = "Board & Certification Exam", targetDateStr = exam3Date, targetTimestampMs = exam3Ts, colorHex = "#10B981", notes = "Comprehensive revision")
+            )
+            ExamCountdownManager.saveExams(activity, sampleExams)
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Seeded 3 upcoming exam countdowns!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "EXAM COUNTDOWNS", "🚨 Simulate Exam Day (0 Days Left)", "Sets an exam date to today to test 'Exam Day' urgency badge", Color.parseColor("#EF4444")) {
+            val cal = Calendar.getInstance()
+            val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val todayStr = df.format(cal.time)
+            val todayExam = listOf(
+                ExamCountdown(id = "exam_today_test", title = "Physics Major Exam (Today!)", targetDateStr = todayStr, targetTimestampMs = cal.timeInMillis, colorHex = "#EF4444", notes = "Exam takes place today")
+            )
+            ExamCountdownManager.saveExams(activity, todayExam)
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Set exam countdown to Today!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "EXAM COUNTDOWNS", "Clear All Exam Countdowns", "Removes all saved exam targets from the planner", Color.parseColor("#64748B")) {
+            ExamCountdownManager.saveExams(activity, emptyList())
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Cleared all exam countdowns", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "LECTURE TIMETABLE", "📅 Seed Weekly Lecture Timetable", "Adds Physics (09:00), Calculus (11:30), Chemistry (14:00)", Color.parseColor("#6366F1")) {
+            val sampleLectures = JSONArray().apply {
+                put(JSONObject().apply {
+                    put("id", "lec_dev_1"); put("title", "Physics Lecture")
+                    put("startTime", "09:00"); put("endTime", "10:30"); put("enabled", true); put("subjectId", "physics")
+                })
+                put(JSONObject().apply {
+                    put("id", "lec_dev_2"); put("title", "Calculus & Linear Algebra")
+                    put("startTime", "11:30"); put("endTime", "13:00"); put("enabled", true); put("subjectId", "math")
+                })
+                put(JSONObject().apply {
+                    put("id", "lec_dev_3"); put("title", "Organic Chemistry Lab")
+                    put("startTime", "14:00"); put("endTime", "15:30"); put("enabled", true); put("subjectId", "chemistry")
+                })
+            }
+            activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
+                .putString("lecture_schedules_json", sampleLectures.toString())
+                .putBoolean("lecture_mode_enabled", true)
+                .apply()
+            LectureScheduleScheduler.scheduleAll(activity)
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Seeded 3 weekly lectures & armed scheduler!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "LECTURE TIMETABLE", "Clear Lecture Schedules", "Wipes all scheduled lecture items & cancels alarms", Color.parseColor("#64748B")) {
+            activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
+                .putString("lecture_schedules_json", "[]")
+                .apply()
+            LectureScheduleScheduler.cancelAll(activity)
+            activity.tabPageCache.clear()
+            Toast.makeText(activity, "Cleared all lecture schedules", Toast.LENGTH_SHORT).show()
+        }
+        addItem("PLANNER", "UI & STRESS", "⚡ Run UI Carousel Storm (20 Transitions)", "Rapidly cycles all main panels to verify 0 crashes", Color.parseColor("#38BDF8")) {
+            dialog.dismiss()
+            runUiChaosStorm(activity)
+        }
+        addItem("PLANNER", "UI & STRESS", "🎯 Run Planner Filter Tab Stress", "Spams All, Remaining, and Done filter tabs", Color.parseColor("#EC4899")) {
+            dialog.dismiss()
+            runPlannerTabStress(activity)
+        }
+        addItem("PLANNER", "UI & STRESS", "💥 Run Complete Chaos Gauntlet", "Sequentially runs Timer Spam, Tab Stress & UI Storm", Color.parseColor("#8B5CF6")) {
+            dialog.dismiss()
+            runChaosGauntlet(activity, themeCoordinator)
+        }
+        addItem("PLANNER", "UI & STRESS", "Force Toggle AMOLED / Light Mode", "Instantly swaps between pitch black and light mode") {
+            val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val current = prefs.getString("activeBgMode", "OLED")
+            val next = if (current == "LIGHT") "OLED" else "LIGHT"
+            prefs.edit().putString("activeBgMode", next).apply()
+            themeCoordinator.applyThemeCoordinates()
+            activity.tabPageCache.clear()
+            dialog.dismiss()
+            activity.recreate()
+        }
+        addItem("PLANNER", "UI & STRESS", "Inject Max-Length Subject Name", "Tests legend & pie chart wrapping with long subject name") {
+            val subPrefs = activity.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE)
+            val customJson = subPrefs.getString("custom_subjects_json", "[]") ?: "[]"
+            val arr = JSONArray(customJson)
+            arr.put(JSONObject().apply {
+                put("id", "custom_long_${System.currentTimeMillis()}")
+                put("name", "Advanced Quantum Thermodynamics & Electro-Optics Lab II")
+                put("iconEmoji", "")
+                put("colorHex", "#EC4899")
+            })
+            subPrefs.edit().putString("custom_subjects_json", arr.toString()).apply()
+            activity.statsDirty = true
+            activity.tabPageCache.clear()
+            refreshLiveStats()
+            Toast.makeText(activity, "Inserted long subject name test", Toast.LENGTH_SHORT).show()
+        }
+
+        // --- ALERTS & CLOUD TAB ---
+        addItem("ALERTS", "ALARMS & AUDIO", "⏰ Schedule Real Goal Reminder (+10s)", "Arms AlarmManager to fire GoalReminderReceiver in 10s", Color.parseColor("#10B981")) {
+            scheduleGoalReminderIn10Secs(activity)
+        }
+        addItem("ALERTS", "ALARMS & AUDIO", "🔊 Test Completion Chime Audio", "Plays currently selected completion chime", Color.parseColor("#8B5CF6")) {
+            val selectedChime = StudyAudioManager.getSelectedChime(activity)
+            StudyAudioManager.playChimePreview(activity, selectedChime)
+            Toast.makeText(activity, "🔊 Playing chime: $selectedChime", Toast.LENGTH_SHORT).show()
+        }
+        addItem("ALERTS", "ALARMS & AUDIO", "Trigger Haptic Pulse", "Fires study completion haptic feedback") {
+            try { activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } catch (_: Exception) {}
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🎉 Trigger Goal Celebration Banner", "Launches interactive particle confetti celebration modal") {
+            dialog.dismiss()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                CelebrationEngine.showCelebrationDialog(activity, isGoalAchieved = true, streak = 5)
+            }, 150)
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🔥 Streak Level-Up Animation (N -> N+1)", "Previews animated count-up popup with tier borders") {
+            val tiers = arrayOf("Starter (4->5)", "Bronze (7->8)", "Silver (14->15)", "Gold (21->22)", "Diamond (28->29)", "Fire (50->51)", "Century (100->101)")
+            val streaks = arrayOf(4 to 5, 7 to 8, 14 to 15, 21 to 22, 28 to 29, 50 to 51, 100 to 101)
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("Select Streak to Preview")
+                .setItems(tiers) { d, which ->
+                    d.dismiss()
+                    dialog.dismiss()
+                    val (oldS, newS) = streaks[which]
+                    StreakUpAnimationDialog.show(activity, oldStreak = oldS, newStreak = newS)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🏆 Trigger Milestone Streak Banner", "Preview 7, 14, 21, 28, 50, 100 day milestone modals") {
+            dialog.dismiss()
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                showStreakTestPicker(activity)
+            }, 150)
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🪔 Test Festival Notifications", "Preview Diwali, Holi, Eid, Christmas notifications") {
+            showFestivalTestPicker(activity)
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "📅 Trigger Class Start Notification", "Dispatches LectureScheduleReceiver start alert immediately") {
+            activity.sendBroadcast(Intent(activity, LectureScheduleReceiver::class.java).apply {
+                action = LectureScheduleReceiver.ACTION_LECTURE_START
+            })
+            Toast.makeText(activity, "Broadcasted Lecture Start event!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🔔 Trigger Evening Goal Reminder", "Fires daily goal reminder notification with today's progress") {
+            val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val focus = prefs.getLong("${todayStr}_focus_total", 0L) + prefs.getLong("accumulatedStudy", 0L)
+            val goal = prefs.getLong("${todayStr}_goal_secs", prefs.getLong("daily_goal_secs", 7200L))
+            val openPending = PendingIntent.getActivity(
+                activity, 0,
+                Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(activity, GoalReminderScheduler.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_flame)
+                .setContentTitle(activity.getString(R.string.goal_reminder_title))
+                .setContentText(activity.getString(R.string.goal_reminder_text, focus / 3600, (focus % 3600) / 60, activity.getString(R.string.duration_h_m, goal / 3600, (goal % 3600) / 60)))
+                .setAutoCancel(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openPending)
+                .build()
+            (activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NotificationHelper.NOTIFICATION_ID_GOAL_REMINDER, notif)
+            Toast.makeText(activity, "Fired Daily Goal Reminder notification!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "✅ Trigger Session Complete Notification", "Fires timer countdown finished heads-up alert") {
+            val openPending = PendingIntent.getActivity(
+                activity, 0,
+                Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_COMPLETION)
+                .setSmallIcon(R.drawable.ic_flame)
+                .setContentTitle("Study Session Complete")
+                .setContentText("Great job! Your focus countdown finished successfully.")
+                .setAutoCancel(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openPending)
+                .build()
+            (activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NotificationHelper.NOTIFICATION_ID_COMPLETION, notif)
+            Toast.makeText(activity, "Fired Session Complete notification!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "💤 Trigger Inactivity / Auto-Pause Alert", "Fires study timer inactivity check notification") {
+            val openPending = PendingIntent.getActivity(
+                activity, 0,
+                Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_INACTIVITY)
+                .setSmallIcon(R.drawable.ic_flame)
+                .setContentTitle("Are you still studying?")
+                .setContentText("StudyTimer was paused due to inactivity. Tap to resume your session.")
+                .setAutoCancel(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openPending)
+                .build()
+            (activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NotificationHelper.NOTIFICATION_ID_INACTIVITY_CHECK, notif)
+            Toast.makeText(activity, "Fired Inactivity Alert notification!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "☁️ Simulate Remote Cloud Conflict", "Triggers 3-option sync conflict dialog with mock cloud snapshot", Color.parseColor("#F59E0B")) {
+            dialog.dismiss()
+            simulateCloudConflict(activity)
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "Force Immediate Cloud Push", "Uploads current local state directly to cloud storage") {
+            CoroutineScope(Dispatchers.IO).launch {
+                val success = CloudSyncManager.syncDataToCloud(activity, force = true)
+                activity.runOnUiThread {
+                    Toast.makeText(activity, if (success) "Cloud push succeeded" else "Cloud push failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "Force Cloud Pull & Restore", "Downloads and overwrites local state with cloud copy") {
+            CoroutineScope(Dispatchers.IO).launch {
+                val success = CloudSyncManager.restoreDataFromCloud(activity)
+                activity.runOnUiThread {
+                    if (success) {
+                        Toast.makeText(activity, "Cloud restored successfully", Toast.LENGTH_SHORT).show()
+                        activity.tabPageCache.clear()
+                        activity.recreate()
+                    } else {
+                        Toast.makeText(activity, "No cloud backup found or pull failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "📢 Broadcast Announcement Composer", "Compose, preview & publish announcements or outage alerts", Color.parseColor("#EC4899")) {
+            dialog.dismiss()
+            showBroadcastComposerDialog(activity, themeCoordinator)
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "🚨 Simulate Force Update (Hard Blocking)", "Previews non-dismissable critical update dialog", Color.parseColor("#EF4444")) {
+            dialog.dismiss()
+            val mockForceUpdate = UpdateInfo(
+                versionCode = 999,
+                versionName = "4.0.0-CRITICAL",
+                url = "https://studytimer.site/?download=true",
+                apkUrl = "https://raw.githubusercontent.com/JAIstudio-source/StudyTimer/main/StudyTimer-release.apk",
+                releaseNotes = "• Critical Security & Database Compatibility Update\n• Older versions are permanently deprecated",
+                minSupportedVersionCode = 999,
+                forceUpdate = true
+            )
+            activity.systemDialogHelper.showUpdateAvailableDialog(mockForceUpdate, isForce = true)
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "⚡ Simulate Emergency Outage Notice", "Previews high-priority system warning banner", Color.parseColor("#F59E0B")) {
+            dialog.dismiss()
+            activity.systemDialogHelper.showBroadcastDialog(BroadcastMessage(
+                id = "emergency_test_${System.currentTimeMillis()}",
+                title = "Database Upgrades Underway",
+                message = "We are running database maintenance. Cloud sync will resume shortly.",
+                type = "warning",
+                canDismiss = true,
+                actionUrl = "https://studytimer.site",
+                actionText = "System Status"
+            ))
+        }
+        addItem("ALERTS", "CLOUD & BROADCASTS", "🗑️ Deactivate Active Cloud Broadcast", "Deactivates any active broadcast in Supabase", Color.parseColor("#64748B")) {
+            deactivateBroadcastInSupabase(activity) { _, msg -> AppToast.show(activity, msg) }
+        }
+
+        // --- BLOCKER & QA TAB ---
+        addItem("QA", "APP BLOCKER", "🛡️ Launch Blocker Overlay Simulation", "Tests full-screen shield overlay for Instagram", Color.parseColor("#EC4899")) {
+            dialog.dismiss()
+            activity.startActivity(Intent(activity, BlockerOverlayActivity::class.java).apply {
+                putExtra(BlockerOverlayActivity.EXTRA_BLOCKED_PACKAGE, "com.instagram.android")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            })
+        }
+        addItem("QA", "APP BLOCKER", "Seed Mock Distracting Apps & Arm Shield", "Populates Instagram, YouTube, X, Reddit, TikTok", Color.parseColor("#8B5CF6")) {
+            AppBlockerManager.setBlockedPackages(activity, setOf(
+                "com.instagram.android", "com.google.android.youtube", "com.twitter.android",
+                "com.reddit.frontpage", "com.zhiliaoapp.musically"
+            ))
+            AppBlockerManager.setEnabled(activity, true)
+            Toast.makeText(activity, "Seeded 5 mock apps & armed blocker!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("QA", "APP BLOCKER", "Toggle Blocker Shield (On / Off)", "Quickly arms or disarms background focus shield") {
+            val newState = !AppBlockerManager.isEnabled(activity)
+            AppBlockerManager.setEnabled(activity, newState)
+            Toast.makeText(activity, if (newState) "Focus Shield Armed" else "Focus Shield Disarmed", Toast.LENGTH_SHORT).show()
+        }
+        addItem("QA", "APP BLOCKER", "Check Blocker Permissions", "Verifies Usage Stats & Overlay permission status") {
+            val hasUsage = AppBlockerManager.hasUsageStatsPermission(activity)
+            val hasOverlay = AppBlockerManager.hasOverlayPermission(activity)
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("App Blocker Permissions")
+                .setMessage("• Usage Stats: ${if (hasUsage) "GRANTED" else "NOT GRANTED"}\n• Overlay: ${if (hasOverlay) "GRANTED" else "NOT GRANTED"}")
+                .setPositiveButton("OK", null)
+                .show()
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🔄 Refresh All 3 Home Screen Widgets", "Updates Study, Matrix Goal & Tasks widgets immediately", Color.parseColor("#10B981")) {
+            StudyWidgetProvider.refresh(activity)
+            MatrixGoalWidgetProvider.refresh(activity)
+            TasksWidgetProvider.refresh(activity)
+            activity.sendBroadcast(Intent(activity, StudyWidgetProvider::class.java).apply {
+                action = android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE
+            })
+            Toast.makeText(activity, "All 3 home screen widgets refreshed!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "Preview Daily Study Scorecard", "Launches graphic scorecard export modal", Color.parseColor("#EC4899")) {
+            dialog.dismiss()
+            activity.showStudyScorecardExportDialog()
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "📊 Preview Weekly Summary Share Sheet", "Launches weekly summary export & highlight picker", Color.parseColor("#6366F1")) {
+            dialog.dismiss()
+            WeeklySummaryShareHelper(activity).showCustomizeHighlightsDialog()
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🔋 Preview OEM Battery Guide Sheet", "Opens manufacturer-specific background reliability guide", Color.parseColor("#F59E0B")) {
+            dialog.dismiss()
+            OemGuideBottomSheet.show(activity)
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🚀 Launch Welcome Onboarding Wizard", "Resets onboarding flag and launches 3-step setup", Color.parseColor("#38BDF8")) {
+            dialog.dismiss()
+            activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit().putBoolean("has_completed_onboarding_v2", false).apply()
+            OnboardingDialogHelper.showOnboardingIfNeeded(activity)
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "Simulate 'Update Available' Dialog", "Previews in-app update prompt with release notes") {
+            dialog.dismiss()
+            activity.showUpdateAvailableDialog(UpdateInfo(
+                versionCode = 999,
+                versionName = "3.0.0-PRO",
+                url = "https://studytimer.site/?download=true",
+                apkUrl = "https://raw.githubusercontent.com/JAIstudio-source/StudyTimer/main/StudyTimer-release.apk",
+                releaseNotes = "• Enhanced App Blocker & Exam Countdowns\n• Improved battery efficiency & cloud sync"
+            ))
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🧪 Toggle Test Persona (Real ↔ Test Pilot)", "Safely backs up real identity & switches to Test Pilot", Color.parseColor("#8B5CF6")) {
+            toggleTestPersona(activity)
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🛡️ Run Live Anti-Cheat & Leaderboard Audit", "Verifies timeline integrity vs leaderboard verified seconds", Color.parseColor("#06B6D4")) {
+            showLiveLeaderboardAuditDialog(activity, themeCoordinator)
+        }
+        addItem("QA", "GUIDE NUDGES", "Reset All Guide Nudge Flags & Unmute", "Clears all nudge_shown_* flags and cooldowns", Color.parseColor("#10B981")) {
+            AppGuideHelper.resetAllNudgeFlags(activity)
+            Toast.makeText(activity, "All guide nudge flags & cooldowns reset!", Toast.LENGTH_SHORT).show()
+        }
+        for (nudgeItem in AppGuideHelper.getAllNudgeTestItems()) {
+            addItem("QA", "GUIDE NUDGES", "💡 Trigger: ${nudgeItem.label}", nudgeItem.description) {
+                dialog.dismiss()
+                AppGuideHelper.triggerNudgeById(activity, nudgeItem.id, force = true)
+            }
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🔄 Reset Broadcast & Update Skips", "Clears dismissed broadcast & skipped update flags", Color.parseColor("#38BDF8")) {
+            activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
+                .remove("dismissed_broadcast_id")
+                .remove("skipped_update_version")
+                .apply()
+            Toast.makeText(activity, "Cleared broadcast & update skip flags", Toast.LENGTH_SHORT).show()
+        }
+        addItem("QA", "WIDGETS, SHARING & QA", "🔒 Lock / Hide Dev Mode", "Re-locks Developer Tools until 5-tap unlock on Team JAI", Color.parseColor("#EF4444")) {
+            dialog.dismiss()
+            lockDevMode(activity)
+        }
+
+        fun renderItems() {
+            content.removeAllViews()
+            tabScroll.visibility = if (searchQuery.isBlank()) View.VISIBLE else View.GONE
+
+            tabViews.forEach { (key, tv) ->
+                val isSelected = (key == selectedCategory)
+                tv.background = themeCoordinator.createGlassChip(
+                    if (isSelected) tintedColor(themeCoordinator.primaryColor, 90) else tintedColor(themeCoordinator.textColor, 20),
+                    12f
+                )
+                tv.setTextColor(if (isSelected) themeCoordinator.primaryColor else themeCoordinator.textColor)
+                tv.alpha = if (isSelected) 1f else 0.72f
+            }
+
+            if (searchQuery.isBlank() && selectedCategory == "TIMER") {
+                val ffCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = themeCoordinator.createCardBackground(16f)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        setMargins(0, 0, 0, dp(12))
+                    }
+                }
+                ffCard.addView(TextView(activity).apply {
+                    text = "QUICK FAST-FORWARD (LOGS COMPLETED BLOCK)"
+                    textSize = 10.5f
+                    letterSpacing = 0.1f
+                    setTextColor(themeCoordinator.primaryColor)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setPadding(dp(2), 0, 0, dp(8))
+                })
+                val ffRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                listOf("+5m" to 300L, "+25m" to 1500L, "+1h" to 3600L).forEach { (txt, secs) ->
+                    ffRow.addView(TextView(activity).apply {
+                        text = txt
+                        textSize = 12.5f
+                        gravity = Gravity.CENTER
+                        minHeight = dp(42)
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(ThemeCoordinator.getContrastColor(themeCoordinator.primaryColor))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(themeCoordinator.primaryColor)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            setMargins(dp(3), 0, dp(3), 0)
+                        }
+                        setOnClickListener {
+                            fastForwardSession(activity, secs)
+                            refreshLiveStats()
+                            Toast.makeText(activity, "Fast-forwarded $txt!", Toast.LENGTH_SHORT).show()
+                        }
+                    })
+                }
+                ffCard.addView(ffRow)
+                content.addView(ffCard)
+            }
+
+            val q = searchQuery.trim().lowercase(Locale.ROOT)
+            val filtered = if (q.isNotEmpty()) {
+                items.filter {
+                    it.title.lowercase(Locale.ROOT).contains(q) ||
+                        it.subtitle.lowercase(Locale.ROOT).contains(q) ||
+                        it.group.lowercase(Locale.ROOT).contains(q)
+                }
+            } else {
+                items.filter { it.category == selectedCategory }
+            }
+
+            if (filtered.isEmpty()) {
+                content.addView(TextView(activity).apply {
+                    text = "No dev tools match \"$searchQuery\""
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setTextColor(themeCoordinator.textColor)
+                    alpha = 0.6f
+                    setPadding(dp(16), dp(36), dp(16), dp(36))
+                })
+                return
+            }
+
+            val grouped = filtered.groupBy { it.group }
+            grouped.entries.forEachIndexed { idx, (groupName, groupItems) ->
+                content.addView(TextView(activity).apply {
+                    text = groupName
+                    setTextColor(themeCoordinator.primaryColor)
+                    textSize = 11f
+                    letterSpacing = 0.12f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    setPadding(dp(4), if (idx == 0) dp(2) else dp(14), dp(4), dp(6))
+                })
+
+                val groupCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = themeCoordinator.createCardBackground(18f)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }
+
+                groupItems.forEachIndexed { itemIdx, item ->
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        minimumHeight = dp(52)
+                        background = themeCoordinator.createGlassChip(tintedColor(item.color, 34), 12f)
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            setMargins(0, if (itemIdx == 0) 0 else dp(4), 0, if (itemIdx == groupItems.lastIndex) 0 else dp(4))
+                        }
+                        val col = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                marginEnd = dp(8)
+                            }
+                        }
+                        col.addView(TextView(activity).apply {
+                            text = item.title
+                            setTextColor(themeCoordinator.textColor)
+                            textSize = 13.5f
+                            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        })
+                        col.addView(TextView(activity).apply {
+                            text = item.subtitle
+                            setTextColor(themeCoordinator.textColor)
+                            alpha = 0.62f
+                            textSize = 11f
+                            setPadding(0, dp(2), 0, 0)
+                        })
+                        addView(col)
+                        addView(ThemeCoordinator.createIconView(activity, R.drawable.ic_chevron_right, themeCoordinator.textColor, sizeDp = 14).apply {
+                            alpha = 0.45f
+                        })
+                        setOnClickListener {
+                            it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            item.onClick()
+                        }
+                    }
+                    groupCard.addView(row)
+                }
+                content.addView(groupCard)
+            }
+            scroll.scrollTo(0, 0)
+        }
+
+        categories.forEach { (key, label) ->
+            val tab = TextView(activity).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    selectedCategory = key
+                    renderItems()
+                }
+            }
+            tabViews[key] = tab
+            tabStripRow.addView(tab)
+        }
+
+        searchInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                searchQuery = s?.toString() ?: ""
+                searchClearBtn.visibility = if (searchQuery.isNotEmpty()) View.VISIBLE else View.GONE
+                renderItems()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        searchClearBtn.setOnClickListener {
+            searchInput.setText("")
+        }
+
+        renderItems()
 
         dialog.setContentView(root)
         dialog.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.CENTER)
             setLayout(
-                (activity.resources.displayMetrics.widthPixels * 0.92f).toInt(),
+                (activity.resources.displayMetrics.widthPixels * 0.94f).toInt(),
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
         dialog.show()
     }
@@ -2060,6 +2234,11 @@ object DeveloperToolsHelper {
                 activity.recalculateStreak()
                 activity.statsDirty = true
                 activity.tabPageCache.clear()
+                TimelineLogger.invalidate()
+                activity.invalidateStatsCache()
+                activity.refreshStatsPanel()
+                activity.updateVisualStyles()
+                StudyWidgetProvider.refresh(activity)
                 Toast.makeText(activity, "Successfully logged ${focusSecs / 60}m session for $dayKey!", Toast.LENGTH_SHORT).show()
                 dialog.dismiss()
             }
@@ -2101,9 +2280,14 @@ object DeveloperToolsHelper {
             timestamp = now
         )
 
+        TimelineLogger.invalidate()
+        activity.invalidateStatsCache()
         activity.recalculateStreak()
         activity.statsDirty = true
         activity.tabPageCache.clear()
+        activity.refreshStatsPanel()
+        activity.updateVisualStyles()
+        StudyWidgetProvider.refresh(activity)
     }
 
     data class PresetConfig(
@@ -2464,11 +2648,35 @@ object DeveloperToolsHelper {
     }
 
     private fun seedRealisticHistory(activity: MainActivity, days: Int, deterministicSeed: Long = 42L) {
-        seedPresetPCM(activity)
+        val subjects = listOf(
+            SubjectTag("std_math", "Mathematics", "📐", "#10B981"),
+            SubjectTag("std_physics", "Physics", "⚛️", "#8B5CF6"),
+            SubjectTag("std_chemistry", "Chemistry", "🧪", "#EC4899"),
+            SubjectTag("std_revision", "Revision", "📖", "#F59E0B")
+        )
+        val goals = listOf(
+            PlannerGoal(id = "std_g1", title = "📐 Mathematics Practice", targetMinutes = 60, subjectId = "std_math"),
+            PlannerGoal(id = "std_g2", title = "⚛️ Physics Problem Solving", targetMinutes = 45, subjectId = "std_physics"),
+            PlannerGoal(id = "std_g3", title = "🧪 Chemistry Notes Review", targetMinutes = 30, subjectId = "std_chemistry"),
+            PlannerGoal(id = "std_g4", title = "📖 Daily Revision & Flashcards", targetMinutes = 30, subjectId = "std_revision")
+        )
+        val config = PresetConfig(
+            title = "Realistic ${days}-Day History",
+            subjects = subjects,
+            subjectWeights = listOf(0.35f, 0.30f, 0.20f, 0.15f),
+            goals = goals,
+            days = days,
+            dailyGoalMins = 180L,
+            baseMinsWeekday = 220L,
+            baseMinsWeekend = 140L,
+            seed = deterministicSeed,
+            todayFocusMinutes = 195L
+        )
+        applyComprehensivePreset(activity, config)
     }
 
     private fun seedPresetStandardStudent(activity: MainActivity) {
-        seedPresetPCM(activity)
+        seedRealisticHistory(activity, days = 14, deterministicSeed = 42L)
     }
 
     private fun simulateCloudConflict(activity: MainActivity) {
@@ -4669,6 +4877,429 @@ object DeveloperToolsHelper {
             dialog.setContentView(rootScroll)
             dialog.show()
         }
+    }
+
+    /**
+     * Live Timer Runner / Time-Jump Dialog:
+     * Lets developers start or jump a live running Stopwatch, Pomodoro, or Break timer
+     * to any exact HH:MM:SS (elapsed or remaining) for real-time testing.
+     */
+    fun showLiveTimerRunnerDialog(activity: MainActivity, themeCoordinator: ThemeCoordinator) {
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val dp = { v: Int -> (v * activity.resources.displayMetrics.density).toInt() }
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = themeCoordinator.createDialogBackground(28f)
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+        }
+
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        headerRow.addView(TextView(activity).apply {
+            text = "⏱️ Live Timer Runner"
+            setTextColor(themeCoordinator.textColor)
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(TextView(activity).apply {
+            text = "✕"
+            textSize = 16f
+            setTextColor(themeCoordinator.textColor)
+            alpha = 0.6f
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headerRow)
+
+        root.addView(TextView(activity).apply {
+            text = "Start or jump a live running timer to any exact time."
+            setTextColor(themeCoordinator.textColor)
+            alpha = 0.65f
+            textSize = 12f
+            setPadding(0, 0, 0, dp(12))
+        })
+
+        // Mode Tabs: STOPWATCH | COUNTDOWN | BREAK
+        var selectedMode = "STOPWATCH"
+        var pomoUseRemaining = true
+
+        val modeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val modeButtons = mutableMapOf<String, TextView>()
+        val totalContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val toggleRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        val targetLabel = TextView(activity).apply {
+            setTextColor(themeCoordinator.primaryColor)
+            textSize = 11.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(0, 0, 0, dp(6))
+        }
+        val presetsRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, dp(10))
+        }
+
+        fun numBox(hintStr: String, defaultText: String): EditText = EditText(activity).apply {
+            hint = hintStr
+            setText(defaultText)
+            setTextColor(themeCoordinator.textColor)
+            setHintTextColor(tintedColor(themeCoordinator.textColor, 70))
+            textSize = 15f
+            gravity = Gravity.CENTER
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(tintedColor(themeCoordinator.textColor, 20))
+                setStroke(dp(1), tintedColor(themeCoordinator.textColor, 40))
+            }
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            }
+        }
+
+        val totalMinsInput = numBox("Total Mins", "25").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 0, dp(4))
+            }
+        }
+        totalContainer.addView(TextView(activity).apply {
+            text = "TOTAL DURATION (MINUTES)"
+            setTextColor(themeCoordinator.textColor)
+            alpha = 0.7f
+            textSize = 11f
+            setPadding(0, 0, 0, dp(4))
+        })
+        totalContainer.addView(totalMinsInput)
+
+        val hrsInput = numBox("HH", "00")
+        val minsInput = numBox("MM", "00")
+        val secsInput = numBox("SS", "10")
+
+        val timeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        timeRow.addView(hrsInput)
+        timeRow.addView(TextView(activity).apply { text = ":"; setTextColor(themeCoordinator.textColor); textSize = 16f })
+        timeRow.addView(minsInput)
+        timeRow.addView(TextView(activity).apply { text = ":"; setTextColor(themeCoordinator.textColor); textSize = 16f })
+        timeRow.addView(secsInput)
+
+        val remainingBtn = TextView(activity)
+        val elapsedBtn = TextView(activity)
+
+        fun updateModeUI() {
+            modeButtons.forEach { (m, tv) ->
+                val active = (m == selectedMode)
+                tv.background = themeCoordinator.createGlassChip(
+                    if (active) tintedColor(themeCoordinator.primaryColor, 95) else tintedColor(themeCoordinator.textColor, 20),
+                    12f
+                )
+                tv.setTextColor(if (active) themeCoordinator.primaryColor else themeCoordinator.textColor)
+            }
+
+            totalContainer.visibility = if (selectedMode == "STOPWATCH") View.GONE else View.VISIBLE
+            toggleRow.visibility = if (selectedMode == "COUNTDOWN" || selectedMode == "LECTURE") View.VISIBLE else View.GONE
+
+            if (selectedMode == "COUNTDOWN" || selectedMode == "LECTURE") {
+                remainingBtn.background = themeCoordinator.createGlassChip(
+                    if (pomoUseRemaining) tintedColor(themeCoordinator.primaryColor, 90) else tintedColor(themeCoordinator.textColor, 20),
+                    10f
+                )
+                elapsedBtn.background = themeCoordinator.createGlassChip(
+                    if (!pomoUseRemaining) tintedColor(themeCoordinator.primaryColor, 90) else tintedColor(themeCoordinator.textColor, 20),
+                    10f
+                )
+            }
+
+            targetLabel.text = when (selectedMode) {
+                "STOPWATCH" -> "START / JUMP ELAPSED TIME (HH : MM : SS)"
+                "BREAK" -> "JUMP BREAK REMAINING TIME (HH : MM : SS)"
+                else -> if (pomoUseRemaining) "JUMP TO REMAINING TIME (HH : MM : SS)" else "JUMP TO ELAPSED TIME (HH : MM : SS)"
+            }
+
+            presetsRow.removeAllViews()
+            val presets: List<Triple<String, Triple<String, String, String>, Long?>> = when (selectedMode) {
+                "STOPWATCH" -> listOf(
+                    Triple("59m 50s", Triple("00", "59", "50"), null),
+                    Triple("1h 59m 50s", Triple("01", "59", "50"), null),
+                    Triple("2h 00m", Triple("02", "00", "00"), null),
+                    Triple("3h 29m 50s", Triple("03", "29", "50"), null)
+                )
+                "BREAK" -> listOf(
+                    Triple("00:05 left", Triple("00", "00", "05"), 5L),
+                    Triple("00:10 left", Triple("00", "00", "10"), 5L),
+                    Triple("01:00 left", Triple("00", "01", "00"), 5L),
+                    Triple("04:55 left", Triple("00", "04", "55"), 5L)
+                )
+                "LECTURE" -> if (pomoUseRemaining) {
+                    listOf(
+                        Triple("00:10 left", Triple("00", "00", "10"), 60L),
+                        Triple("01:00 left", Triple("00", "01", "00"), 60L),
+                        Triple("30:00 left", Triple("00", "30", "00"), 60L)
+                    )
+                } else {
+                    listOf(
+                        Triple("30:00 elap", Triple("00", "30", "00"), 60L),
+                        Triple("59:50 elap", Triple("00", "59", "50"), 60L)
+                    )
+                }
+                else -> if (pomoUseRemaining) {
+                    listOf(
+                        Triple("00:05 left", Triple("00", "00", "05"), 25L),
+                        Triple("00:10 left", Triple("00", "00", "10"), 25L),
+                        Triple("01:00 left", Triple("00", "01", "00"), 25L),
+                        Triple("12:30 left", Triple("00", "12", "30"), 25L)
+                    )
+                } else {
+                    listOf(
+                        Triple("12:30 elap", Triple("00", "12", "30"), 25L),
+                        Triple("24:50 elap", Triple("00", "24", "50"), 25L),
+                        Triple("49:50 elap", Triple("00", "49", "50"), 50L)
+                    )
+                }
+            }
+            for ((label, hms, totalM) in presets) {
+                presetsRow.addView(TextView(activity).apply {
+                    text = label
+                    textSize = 10.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(themeCoordinator.textColor)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 25), 10f)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        setMargins(dp(2), 0, dp(2), 0)
+                    }
+                    setOnClickListener {
+                        hrsInput.setText(hms.first)
+                        minsInput.setText(hms.second)
+                        secsInput.setText(hms.third)
+                        if (totalM != null) totalMinsInput.setText(totalM.toString())
+                    }
+                })
+            }
+        }
+
+        listOf("STOPWATCH" to "Stopwatch", "COUNTDOWN" to "Pomodoro", "LECTURE" to "Lecture", "BREAK" to "Break").forEach { (key, label) ->
+            val btn = TextView(activity).apply {
+                text = label
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(2), 0, dp(2), 0)
+                }
+                setOnClickListener {
+                    selectedMode = key
+                    when (key) {
+                        "BREAK" -> totalMinsInput.setText("5")
+                        "LECTURE" -> totalMinsInput.setText("60")
+                        "COUNTDOWN" -> totalMinsInput.setText("25")
+                    }
+                    updateModeUI()
+                }
+            }
+            modeButtons[key] = btn
+            modeRow.addView(btn)
+        }
+        root.addView(modeRow)
+        root.addView(totalContainer)
+
+        remainingBtn.apply {
+            text = "Set Remaining"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTextColor(themeCoordinator.textColor)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(0, 0, dp(4), 0)
+            }
+            setOnClickListener {
+                pomoUseRemaining = true
+                updateModeUI()
+            }
+        }
+        elapsedBtn.apply {
+            text = "Set Elapsed"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTextColor(themeCoordinator.textColor)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(4), 0, 0, 0)
+            }
+            setOnClickListener {
+                pomoUseRemaining = false
+                updateModeUI()
+            }
+        }
+        toggleRow.addView(remainingBtn)
+        toggleRow.addView(elapsedBtn)
+        root.addView(toggleRow)
+
+        root.addView(targetLabel)
+        root.addView(timeRow)
+        root.addView(presetsRow)
+
+        val startBtn = Button(activity).apply {
+            text = "▶ START / JUMP LIVE TIMER"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(ThemeCoordinator.getContrastColor(themeCoordinator.primaryColor))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(themeCoordinator.primaryColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46))
+            setOnClickListener {
+                val h = hrsInput.text.toString().toLongOrNull() ?: 0L
+                val m = minsInput.text.toString().toLongOrNull() ?: 0L
+                val s = secsInput.text.toString().toLongOrNull() ?: 0L
+                val enteredSecs = (h * 3600L + m * 60L + s).coerceAtLeast(0L)
+                val totalMins = (totalMinsInput.text.toString().toLongOrNull() ?: 25L).coerceAtLeast(1L)
+                val totalSecs = totalMins * 60L
+
+                val intent = Intent(activity, TimerService::class.java).apply {
+                    action = TimerService.ACTION_DEV_START_OR_JUMP
+                    putExtra(TimerService.EXTRA_DEV_MODE, selectedMode)
+                    when (selectedMode) {
+                        "STOPWATCH" -> {
+                            putExtra(TimerService.EXTRA_DEV_ELAPSED_SECS, enteredSecs)
+                        }
+                        "BREAK" -> {
+                            val rem = enteredSecs.coerceAtMost(totalSecs)
+                            putExtra(TimerService.EXTRA_DEV_TOTAL_SECS, totalSecs)
+                            putExtra(TimerService.EXTRA_DEV_ELAPSED_SECS, (totalSecs - rem).coerceAtLeast(0L))
+                            putExtra(TimerService.EXTRA_DEV_REMAINING_SECS, rem)
+                        }
+                        else -> {
+                            putExtra(TimerService.EXTRA_DEV_TOTAL_SECS, totalSecs)
+                            if (pomoUseRemaining) {
+                                val rem = enteredSecs.coerceAtMost(totalSecs)
+                                putExtra(TimerService.EXTRA_DEV_ELAPSED_SECS, (totalSecs - rem).coerceAtLeast(0L))
+                                putExtra(TimerService.EXTRA_DEV_REMAINING_SECS, rem)
+                            } else {
+                                val elap = enteredSecs.coerceAtMost(totalSecs)
+                                putExtra(TimerService.EXTRA_DEV_ELAPSED_SECS, elap)
+                                putExtra(TimerService.EXTRA_DEV_REMAINING_SECS, (totalSecs - elap).coerceAtLeast(0L))
+                            }
+                        }
+                    }
+                }
+
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    activity.startForegroundService(intent)
+                } else {
+                    activity.startService(intent)
+                }
+
+                activity.navigateToPanel(AppPanel.FOCUS)
+                Toast.makeText(activity, "⏱️ Live $selectedMode timer jumped!", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+        root.addView(startBtn)
+
+        updateModeUI()
+        dialog.setContentView(root)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout((activity.resources.displayMetrics.widthPixels * 0.90f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.show()
+    }
+
+    fun triggerRealInactivityCheck(activity: MainActivity) {
+        if (activity.currentTimerState != TimerState.STUDYING) {
+            Toast.makeText(activity, "Start a STUDYING timer first (or use Live Timer Runner)!", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = Intent(activity, TimerService::class.java).apply {
+            action = TimerService.ACTION_DEV_TRIGGER_INACTIVITY
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            activity.startForegroundService(intent)
+        } else {
+            activity.startService(intent)
+        }
+        Toast.makeText(activity, "💤 Triggered real 3.5h inactivity check!", Toast.LENGTH_SHORT).show()
+    }
+
+    fun simulateStreakRescueFlow(activity: MainActivity) {
+        val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val yesterdayStr = sdf.format(cal.time)
+        val displaySdf = SimpleDateFormat("EEEE, d MMMM", Locale.getDefault())
+        val formattedDate = runCatching { displaySdf.format(cal.time) }.getOrDefault(yesterdayStr)
+
+        prefs.edit()
+            .putLong("${yesterdayStr}_focus_total", 0L)
+            .putInt("current_streak", prefs.safeInt("current_streak", 0).coerceAtLeast(5))
+            .remove("streak_rescue_prompted_$yesterdayStr")
+            .apply()
+
+        TimelineLogger.deleteDay(activity, yesterdayStr)
+        TimelineLogger.invalidate()
+        activity.invalidateStatsCache()
+
+        val freezes = prefs.safeInt("streak_freeze_count", 2).coerceAtLeast(1)
+        StreakRescueDialog.show(activity, yesterdayStr, formattedDate, freezes)
+    }
+
+    fun scheduleGoalReminderIn10Secs(activity: MainActivity) {
+        GoalReminderScheduler.ensureChannel(activity)
+        val alarmManager = activity.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        val intent = Intent(activity, GoalReminderReceiver::class.java).apply {
+            action = GoalReminderReceiver.ACTION_DAILY_REMIND
+        }
+        val pending = PendingIntent.getBroadcast(
+            activity,
+            9991,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAt = System.currentTimeMillis() + 10_000L
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, triggerAt, pending)
+            } else {
+                alarmManager.set(android.app.AlarmManager.RTC_WAKEUP, triggerAt, pending)
+            }
+            Toast.makeText(activity, "⏰ Real GoalReminderReceiver scheduled in 10 seconds!", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(activity, "Failed to schedule alarm: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun lockDevMode(activity: MainActivity) {
+        val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("admin_broadcast_permission", false).apply()
+        activity.isDevModeUnlocked = false
+        activity.currentSettingsTab = AppSettingsTab.HUB
+        activity.tabPageCache.clear()
+        activity.navigateToPanel(AppPanel.SETTINGS)
+        Toast.makeText(activity, "🔒 Developer Mode locked & hidden", Toast.LENGTH_SHORT).show()
     }
 }
 

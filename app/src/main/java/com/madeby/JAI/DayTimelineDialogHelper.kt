@@ -72,7 +72,8 @@ class DayTimelineDialogHelper(private val host: MainActivity) {
                         totalSeconds = realSecs,
                         isStudying = isStudying,
                         subject = curSub.name,
-                        color = curSub.colorHex
+                        color = curSub.colorHex,
+                        forceOverride = true
                     )
                 }
             }
@@ -390,7 +391,8 @@ class DayTimelineDialogHelper(private val host: MainActivity) {
                             totalSeconds = realSecs,
                             isStudying = isStudying,
                             subject = curSub.name,
-                            color = curSub.colorHex
+                            color = curSub.colorHex,
+                            forceOverride = true
                         )
                     }
                 }
@@ -430,13 +432,15 @@ class DayTimelineDialogHelper(private val host: MainActivity) {
 
             val todayStr = host.dateKeyFmt.format(Date())
             if (dateStr == todayStr && AuthManager.isLoggedIn(host) && LeaderboardManager.isParticipating(host)) {
+                LeaderboardManager.clearAdminLeaderboardBonus(host, todayStr)
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     LeaderboardManager.overrideLeaderboardDailyTotal(
                         host,
                         totalSeconds = 0,
                         isStudying = false,
                         subject = "",
-                        color = "#3b82f6"
+                        color = "#3b82f6",
+                        forceOverride = true
                     )
                 }
             }

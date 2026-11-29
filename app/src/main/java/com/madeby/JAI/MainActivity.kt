@@ -150,7 +150,7 @@ class MainActivity : AppCompatActivity() {
     private var pauseBlinkAnimator: ValueAnimator? = null
 
     internal var isDevModeUnlocked: Boolean
-        get() = BuildConfig.DEBUG || getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).getBoolean("dev_mode_unlocked", false)
+        get() = BuildConfig.DEBUG && getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).getBoolean("dev_mode_unlocked", false)
         set(value) {
             getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit().putBoolean("dev_mode_unlocked", value).apply()
         }

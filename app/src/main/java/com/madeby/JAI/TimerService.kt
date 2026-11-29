@@ -108,6 +108,12 @@ class TimerService : Service() {
         const val ACTION_RELOAD_STATE = "com.madeby.JAI.ACTION_RELOAD_STATE"
         const val ACTION_CONFIRM_ACTIVITY = "com.madeby.JAI.ACTION_CONFIRM_ACTIVITY"
         const val ACTION_START_LECTURE = "com.madeby.JAI.ACTION_START_LECTURE"
+        const val ACTION_DEV_START_OR_JUMP = "com.madeby.JAI.ACTION_DEV_START_OR_JUMP"
+        const val ACTION_DEV_TRIGGER_INACTIVITY = "com.madeby.JAI.ACTION_DEV_TRIGGER_INACTIVITY"
+        const val EXTRA_DEV_MODE = "DEV_MODE"
+        const val EXTRA_DEV_ELAPSED_SECS = "DEV_ELAPSED_SECS"
+        const val EXTRA_DEV_TOTAL_SECS = "DEV_TOTAL_SECS"
+        const val EXTRA_DEV_REMAINING_SECS = "DEV_REMAINING_SECS"
         const val EXTRA_LECTURE_TITLE = "LECTURE_TITLE"
         const val EXTRA_LECTURE_SUBJECT_ID = "LECTURE_SUBJECT_ID"
         const val EXTRA_LECTURE_REMAINING_SECS = "LECTURE_REMAINING_SECS"
@@ -219,6 +225,11 @@ class TimerService : Service() {
                 handleStartBreak(breakSecs)
             }
             ACTION_CONFIRM_ACTIVITY -> handleConfirmActivity()
+            ACTION_DEV_START_OR_JUMP -> if (BuildConfig.DEBUG) handleDevStartOrJump(intent)
+            ACTION_DEV_TRIGGER_INACTIVITY -> if (BuildConfig.DEBUG && currentTimerState == TimerState.STUDYING) {
+                continuousStudySecs = CONTINUOUS_STUDY_LIMIT_SECS
+                saveState()
+            }
             ACTION_RELOAD_STATE -> {
                 loadSavedState()
                 updateForegroundNotification()
@@ -1356,6 +1367,107 @@ class TimerService : Service() {
             .putLong("activity_confirmation_prompt_time", 0L)
             .apply()
         saveState()
+    }
+
+    private fun handleDevStartOrJump(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        val mode = intent.getStringExtra(EXTRA_DEV_MODE) ?: timerMode
+        val elapsedSecs = intent.getLongExtra(EXTRA_DEV_ELAPSED_SECS, 0L).coerceAtLeast(0L)
+        val totalSecs = intent.getLongExtra(EXTRA_DEV_TOTAL_SECS, 25 * 60L).coerceAtLeast(1L)
+        val explicitRemaining = intent.getLongExtra(EXTRA_DEV_REMAINING_SECS, -1L)
+
+        val nowMs = System.currentTimeMillis()
+        val nowSecs = nowMs / 1000L
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val prefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val wasIdle = (currentTimerState == TimerState.IDLE)
+
+        activeSessionDateStr = todayStr
+        lastTimestamp = nowSecs
+        continuousStudySecs = 0L
+        isPendingActivityConfirmation = false
+        activityConfirmationPromptTime = 0L
+        cancelInactivityCheckNotification()
+
+        when (mode) {
+            "BREAK" -> {
+                currentTimerState = TimerState.BREAK
+                currentBreakSeconds = elapsedSecs
+                breakCountdownSecs = totalSecs
+                breakRemainingSecs = if (explicitRemaining >= 0L) explicitRemaining else (totalSecs - elapsedSecs).coerceAtLeast(0L)
+                prefs.edit()
+                    .putLong("currentBreakSeconds", currentBreakSeconds)
+                    .putLong("break_countdown_secs", breakCountdownSecs)
+                    .putLong("break_remaining_secs", breakRemainingSecs)
+                    .apply()
+            }
+            "COUNTDOWN" -> {
+                timerMode = "COUNTDOWN"
+                currentTimerState = TimerState.STUDYING
+                lectureModeEnabled = false
+                focusCountdownSecs = totalSecs
+                focusRemainingSecs = if (explicitRemaining >= 0L) explicitRemaining else (totalSecs - elapsedSecs)
+                accumulatedStudy = elapsedSecs
+                sessionStartTimestampMs = nowMs - (elapsedSecs * 1000L)
+                prefs.edit()
+                    .putString("timer_mode", "COUNTDOWN")
+                    .putString("timerMode", "COUNTDOWN")
+                    .putLong("study_interval_minutes", (totalSecs / 60L).coerceAtLeast(1L))
+                    .putBoolean("pomo_overtime_alerted", focusRemainingSecs < 0L)
+                    .putBoolean("lecture_mode_enabled", false)
+                    .apply()
+            }
+            "LECTURE" -> {
+                timerMode = "LECTURE"
+                currentTimerState = TimerState.STUDYING
+                lectureModeEnabled = true
+                focusCountdownSecs = totalSecs
+                focusRemainingSecs = if (explicitRemaining >= 0L) explicitRemaining else (totalSecs - elapsedSecs).coerceAtLeast(1L)
+                accumulatedStudy = elapsedSecs
+                sessionStartTimestampMs = nowMs - (elapsedSecs * 1000L)
+                prefs.edit()
+                    .putString("timer_mode", "LECTURE")
+                    .putString("timerMode", "LECTURE")
+                    .putBoolean("lecture_mode_enabled", true)
+                    .putLong("focus_countdown_secs", focusCountdownSecs)
+                    .putLong("focus_remaining_secs", focusRemainingSecs)
+                    .apply()
+            }
+            else -> {
+                // STOPWATCH
+                timerMode = "STOPWATCH"
+                currentTimerState = TimerState.STUDYING
+                lectureModeEnabled = false
+                focusCountdownSecs = 0L
+                focusRemainingSecs = 0L
+                breakCountdownSecs = 0L
+                breakRemainingSecs = 0L
+                accumulatedStudy = elapsedSecs
+                sessionStartTimestampMs = nowMs - (elapsedSecs * 1000L)
+                prefs.edit()
+                    .putString("timer_mode", "STOPWATCH")
+                    .putString("timerMode", "STOPWATCH")
+                    .putBoolean("lecture_mode_enabled", false)
+                    .apply()
+            }
+        }
+
+        if (wasIdle) {
+            val activeSub = runCatching { SubjectTagManager.getSelectedSubject(this) }.getOrNull()
+            TimelineLogger.recordRaw(
+                context = this,
+                state = if (currentTimerState == TimerState.BREAK) "BREAK" else "MANUAL_FOCUS",
+                timestamp = sessionStartTimestampMs.takeIf { it > 0L } ?: nowMs,
+                subId = activeSub?.id,
+                subName = activeSub?.name,
+                subColor = activeSub?.colorHex
+            )
+        }
+
+        saveState()
+        updateForegroundNotification()
+        startBackgroundLoop()
+        StudyWidgetProvider.refresh(this)
     }
 
     private fun postInactivityCheckNotification() {

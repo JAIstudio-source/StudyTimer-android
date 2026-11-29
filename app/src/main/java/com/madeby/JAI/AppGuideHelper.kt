@@ -451,19 +451,19 @@ object AppGuideHelper {
         if (savedStudySecs < 60L || host.isFinishing || host.isDestroyed || isNudgeShowing) return
 
         val prefs = host.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        val count = prefs.getInt("guide_completed_sessions_count", 0) + 1
+        val count = prefs.safeInt("guide_completed_sessions_count", 0) + 1
         val activeSubject = SubjectTagManager.getSelectedSubject(host)
         val generalCount = if (activeSubject.id == "general") {
-            prefs.getInt("guide_general_sessions_count", 0) + 1
+            prefs.safeInt("guide_general_sessions_count", 0) + 1
         } else {
-            prefs.getInt("guide_general_sessions_count", 0)
+            prefs.safeInt("guide_general_sessions_count", 0)
         }
         prefs.edit()
             .putInt("guide_completed_sessions_count", count)
             .putInt("guide_general_sessions_count", generalCount)
             .apply()
 
-        val lastNudgeCount = prefs.getInt("guide_last_nudge_session_count", -10)
+        val lastNudgeCount = prefs.safeInt("guide_last_nudge_session_count", -10)
         if (count - lastNudgeCount < 2) return
         if (!canShowNudge(host, prefs, force = false)) return
 

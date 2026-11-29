@@ -596,14 +596,21 @@ object LeaderboardManager {
                 true
             } else if (code == 404 || code == 400) {
                 // If the custom RPC function is missing on Supabase, fallback directly to daily_leaderboard table upsert!
-                // Anti-cheat verification: compute verified focus seconds from TimelineLogger (only real timer sessions).
+                // Preserve any admin-matched total on Supabase before computing verified total.
+                val remoteTotal = fetchRemoteDailyTotalSeconds(context, userId, targetDateStr)
+                if (remoteTotal != null) {
+                    val localOnlyNow = getLocalOnlyTimerFocusSecondsForDate(context, targetDateStr)
+                    val preChunkLocal = (localOnlyNow - clampedSeconds.toLong()).coerceAtLeast(0L)
+                    reconcileRemoteAdminBonus(context, targetDateStr, remoteTotal, preChunkLocal)
+                }
                 val verifiedSecs = getRealTimerFocusSecondsForDate(context, targetDateStr).toInt()
                 overrideLeaderboardDailyTotal(
                     context,
                     totalSeconds = verifiedSecs,
                     isStudying = effectiveIsStudying,
                     subject = effectiveSubject,
-                    color = effectiveColor
+                    color = effectiveColor,
+                    forceOverride = false
                 )
             } else {
                 Log.w(TAG, "syncStudyProgress failed with code $code")
@@ -692,7 +699,8 @@ object LeaderboardManager {
         totalSeconds: Int,
         isStudying: Boolean = false,
         subject: String = "",
-        color: String = "#3b82f6"
+        color: String = "#3b82f6",
+        forceOverride: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         if (!AuthManager.isLoggedIn(context)) {
             return@withContext false
@@ -717,6 +725,18 @@ object LeaderboardManager {
             return@withContext false
         }
 
+        val effectiveTotalSeconds = if (!forceOverride) {
+            val remoteTotal = fetchRemoteDailyTotalSeconds(context, userId, todayStr)
+            if (remoteTotal != null && remoteTotal > totalSeconds) {
+                reconcileRemoteAdminBonus(context, todayStr, remoteTotal)
+                remoteTotal
+            } else {
+                totalSeconds
+            }
+        } else {
+            totalSeconds
+        }
+
         try {
             val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?on_conflict=user_id,study_date")
             val conn = url.openConnection() as HttpURLConnection
@@ -739,7 +759,7 @@ object LeaderboardManager {
                 put("user_name", userName)
                 put("avatar_url", avatarUrl)
                 put("study_date", todayStr)
-                put("total_seconds", totalSeconds.coerceIn(0, MAX_DAILY_LEADERBOARD_SECONDS))
+                put("total_seconds", effectiveTotalSeconds.coerceIn(0, MAX_DAILY_LEADERBOARD_SECONDS))
                 put("is_studying", effectiveIsStudying)
                 put("current_subject", effectiveSubject)
                 put("subject_color", effectiveColor)
@@ -874,11 +894,64 @@ object LeaderboardManager {
     }
 
     /**
-     * Calculates the real, verified timer focus seconds for a given date.
-     * Manual adjustments added by standard users are excluded from this total.
-     * Developer-authorized leaderboard additions (dev_leaderboard_bonus_secs) are included.
+     * Fetches the current user's remote total_seconds for [dateStr] from Supabase daily_leaderboard.
+     * Returns null if unavailable or no row exists yet.
      */
-    fun getRealTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
+    private fun fetchRemoteDailyTotalSeconds(context: Context, userId: String, dateStr: String): Int? {
+        val supabaseUrl = BuildConfig.SUPABASE_URL
+        val anonKey = BuildConfig.SUPABASE_ANON_KEY
+        if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isBlank()) return null
+        return try {
+            val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$userId&study_date=eq.$dateStr&select=total_seconds&limit=1")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("apikey", anonKey)
+            conn.setRequestProperty("Authorization", "Bearer $anonKey")
+            conn.connectTimeout = 5000
+            conn.readTimeout = 5000
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = org.json.JSONArray(body)
+                if (arr.length() > 0) {
+                    arr.getJSONObject(0).optInt("total_seconds", -1).takeIf { it >= 0 }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Records an admin-matched bonus when Supabase has a higher total_seconds than local verified sessions,
+     * so subsequent study sessions add on top of the admin-matched total instead of reverting it.
+     */
+    private fun reconcileRemoteAdminBonus(
+        context: Context,
+        dateStr: String,
+        remoteTotalSecs: Int,
+        preIncrementLocalRealSecs: Long? = null
+    ) {
+        val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val localBase = preIncrementLocalRealSecs ?: getLocalOnlyTimerFocusSecondsForDate(context, dateStr)
+        val existingBonus = prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L)
+        if (remoteTotalSecs.toLong() > localBase + existingBonus) {
+            val newBonus = (remoteTotalSecs.toLong() - localBase).coerceAtLeast(0L)
+            prefs.edit().putLong("admin_leaderboard_bonus_secs_$dateStr", newBonus).apply()
+        }
+    }
+
+    fun clearAdminLeaderboardBonus(context: Context, dateStr: String) {
+        context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            .edit()
+            .remove("admin_leaderboard_bonus_secs_$dateStr")
+            .apply()
+    }
+
+    private fun getLocalOnlyTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
         val startCal = Calendar.getInstance().apply {
@@ -894,7 +967,7 @@ object LeaderboardManager {
         val entries = TimelineLogger.load(context)
         val parsedAll = parseDayBlocks(entries)
         val daySessions = parsedAll.sessions.filter { it.startMs in dayStartMs..dayEndMs }
-        
+
         // Sum only real timer sessions (non-manual)
         val realSessionSum = daySessions.filter { !it.manual }.sumOf { it.secs }
 
@@ -910,6 +983,17 @@ object LeaderboardManager {
         val devBonus = prefs.getLong("dev_leaderboard_bonus_secs_$dateStr", 0L)
 
         return (realSessionSum + inFlightStudy + devBonus).coerceAtLeast(0L)
+    }
+
+    /**
+     * Calculates the real, verified timer focus seconds for a given date.
+     * Manual adjustments added by standard users are excluded from this total.
+     * Developer-authorized and admin-matched leaderboard additions are included.
+     */
+    fun getRealTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
+        val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val adminBonus = prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L)
+        return (getLocalOnlyTimerFocusSecondsForDate(context, dateStr) + adminBonus).coerceAtLeast(0L)
     }
 
     @Volatile private var lastSyncedOfflineDate: String = ""
