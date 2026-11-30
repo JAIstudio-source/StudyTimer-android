@@ -21,8 +21,8 @@ class SplashActivity : AppCompatActivity() {
     }
 
     override fun applyOverrideConfiguration(overrideConfiguration: Configuration?) {
-        if (overrideConfiguration != null) {
-            overrideConfiguration.fontScale = overrideConfiguration.fontScale.coerceIn(0.85f, 1.05f)
+        overrideConfiguration?.let {
+            it.fontScale = it.fontScale.coerceIn(0.85f, 2.0f)
         }
         super.applyOverrideConfiguration(overrideConfiguration)
     }
@@ -30,12 +30,10 @@ class SplashActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Verify installation / app update integrity and migrate if needed
-        BackupManager(this).verifyAppVersionAndMigrate()
-
-        // Pre-warm SharedPreferences asynchronously while splash video is playing
+        // Verify installation / app update integrity and pre-warm SharedPreferences asynchronously
         Thread {
             try {
+                BackupManager(applicationContext).verifyAppVersionAndMigrate()
                 getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).all
                 getSharedPreferences("StudyTimerUserData", Context.MODE_PRIVATE).all
             } catch (_: Exception) {}

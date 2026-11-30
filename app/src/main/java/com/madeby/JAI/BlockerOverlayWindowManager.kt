@@ -101,6 +101,11 @@ object BlockerOverlayWindowManager {
             } catch (e: Exception) {
                 android.util.Log.e("BlockerOverlayWM", "Failed to add system overlay view: ${e.message}", e)
                 isOverlayShowing = false
+                rootView = null
+                timerTextView = null
+                appIconView = null
+                noticeTextView = null
+                returnButton = null
             }
         }
     }

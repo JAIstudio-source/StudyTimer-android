@@ -4,7 +4,13 @@ import android.content.SharedPreferences
 
 fun SharedPreferences.safeInt(key: String, defValue: Int): Int {
     return try {
-        (all[key] as? Number)?.toInt() ?: (all[key] as? String)?.toIntOrNull() ?: defValue
+        getInt(key, defValue)
+    } catch (_: ClassCastException) {
+        try {
+            (all[key] as? Number)?.toInt() ?: (all[key] as? String)?.toIntOrNull() ?: defValue
+        } catch (_: Exception) {
+            defValue
+        }
     } catch (_: Exception) {
         defValue
     }
@@ -12,7 +18,13 @@ fun SharedPreferences.safeInt(key: String, defValue: Int): Int {
 
 fun SharedPreferences.safeLong(key: String, defValue: Long): Long {
     return try {
-        (all[key] as? Number)?.toLong() ?: (all[key] as? String)?.toLongOrNull() ?: defValue
+        getLong(key, defValue)
+    } catch (_: ClassCastException) {
+        try {
+            (all[key] as? Number)?.toLong() ?: (all[key] as? String)?.toLongOrNull() ?: defValue
+        } catch (_: Exception) {
+            defValue
+        }
     } catch (_: Exception) {
         defValue
     }
@@ -20,12 +32,17 @@ fun SharedPreferences.safeLong(key: String, defValue: Long): Long {
 
 fun SharedPreferences.safeBoolean(key: String, defValue: Boolean): Boolean {
     return try {
-        val v = all[key]
-        when (v) {
-            is Boolean -> v
-            is String -> v.toBooleanStrictOrNull() ?: defValue
-            is Number -> v.toLong() != 0L
-            else -> defValue
+        getBoolean(key, defValue)
+    } catch (_: ClassCastException) {
+        try {
+            when (val v = all[key]) {
+                is Boolean -> v
+                is String -> v.toBooleanStrictOrNull() ?: defValue
+                is Number -> v.toLong() != 0L
+                else -> defValue
+            }
+        } catch (_: Exception) {
+            defValue
         }
     } catch (_: Exception) {
         defValue
@@ -34,7 +51,13 @@ fun SharedPreferences.safeBoolean(key: String, defValue: Boolean): Boolean {
 
 fun SharedPreferences.safeFloat(key: String, defValue: Float): Float {
     return try {
-        (all[key] as? Number)?.toFloat() ?: (all[key] as? String)?.toFloatOrNull() ?: defValue
+        getFloat(key, defValue)
+    } catch (_: ClassCastException) {
+        try {
+            (all[key] as? Number)?.toFloat() ?: (all[key] as? String)?.toFloatOrNull() ?: defValue
+        } catch (_: Exception) {
+            defValue
+        }
     } catch (_: Exception) {
         defValue
     }
@@ -42,8 +65,13 @@ fun SharedPreferences.safeFloat(key: String, defValue: Float): Float {
 
 fun SharedPreferences.safeString(key: String, defValue: String? = null): String? {
     return try {
-        val v = all[key]
-        v?.toString() ?: defValue
+        getString(key, defValue) ?: defValue
+    } catch (_: ClassCastException) {
+        try {
+            all[key]?.toString() ?: defValue
+        } catch (_: Exception) {
+            defValue
+        }
     } catch (_: Exception) {
         defValue
     }

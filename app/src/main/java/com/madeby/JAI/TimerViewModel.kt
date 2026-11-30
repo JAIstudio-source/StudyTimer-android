@@ -41,8 +41,12 @@ class TimerViewModel(application: Application) : AndroidViewModel(application) {
     private val preferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { sharedPreferences, key ->
         when (key) {
             "accumulatedStudy" -> {
-                _uiState.value = _uiState.value.copy(accumulatedStudy = sharedPreferences.safeLong(key, 0L))
-                StudyWidgetProvider.refresh(getApplication())
+                val prev = _uiState.value.accumulatedStudy
+                val next = sharedPreferences.safeLong(key, 0L)
+                _uiState.value = _uiState.value.copy(accumulatedStudy = next)
+                if (next / 60L != prev / 60L) {
+                    StudyWidgetProvider.refresh(getApplication())
+                }
             }
             "currentBreakSeconds" -> _uiState.value = _uiState.value.copy(currentBreakSeconds = sharedPreferences.safeLong(key, 0L))
             "timerMode", "timer_mode" -> _uiState.value = _uiState.value.copy(mode = sharedPreferences.safeString("timer_mode", sharedPreferences.safeString("timerMode", "STOPWATCH")) ?: "STOPWATCH")

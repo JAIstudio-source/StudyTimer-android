@@ -382,16 +382,8 @@ class StatsEngine(private val context: Context) {
             val storedFocus = prefs.safeLong(key, 0L)
             val storedBreak = prefs.safeLong(breakKey, 0L)
 
-            val finalFocusSum = if (storedFocus > 0L && trueFocusSum == 0L) {
-                storedFocus
-            } else {
-                trueFocusSum
-            }
-            val finalBreakSum = if (storedBreak > 0L && trueBreakSum == 0L) {
-                storedBreak
-            } else {
-                trueBreakSum
-            }
+            val finalFocusSum = trueFocusSum
+            val finalBreakSum = trueBreakSum
 
             if (storedFocus != finalFocusSum || storedBreak != finalBreakSum) {
                 runCatching {
@@ -418,8 +410,8 @@ class StatsEngine(private val context: Context) {
         val breakKey = "${dateStr}_break_total"
         val storedFocus = prefs.safeLong(focusKey, 0L)
         val storedBreak = prefs.safeLong(breakKey, 0L)
-        val effectiveFocus = if (storedFocus > 0L && focusSum == 0L) storedFocus else focusSum
-        val effectiveBreak = if (storedBreak > 0L && breakSum == 0L) storedBreak else breakSum
+        val effectiveFocus = focusSum
+        val effectiveBreak = breakSum
         if (storedFocus != effectiveFocus || storedBreak != effectiveBreak) {
             val editor = prefs.edit()
             if (storedFocus != effectiveFocus) {

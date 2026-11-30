@@ -52,20 +52,27 @@ class LectureScheduleReceiver : BroadcastReceiver() {
             val startMins = parseTimeToMinutes(item.startTime) ?: continue
             val endMins = parseTimeToMinutes(item.endTime) ?: continue
 
-            // Allow match if current time is within [startMins, endMins)
-            if (currentMins in startMins until endMins) {
+            // Allow match if current time is within [startMins, endMins), including overnight schedules
+            val inSession = if (endMins >= startMins) {
+                currentMins in startMins until endMins
+            } else {
+                currentMins >= startMins || currentMins < endMins
+            }
+            if (inSession) {
                 val skipKey = "skipped_lecture_${todayStr}_${item.title}_${item.startTime}"
                 if (prefs.getBoolean(skipKey, false)) continue
 
                 val switchKey = "lecture_switch_asked_${todayStr}_${item.title}_${item.startTime}"
                 if (prefs.getBoolean(switchKey, false)) continue
 
-                val remainingSecs = ((endMins - currentMins) * 60 - currentSecs).toLong().coerceAtLeast(1L)
+                val diffMins = if (endMins >= currentMins) (endMins - currentMins) else (24 * 60 - currentMins + endMins)
+                val remainingSecs = (diffMins * 60 - currentSecs).toLong().coerceAtLeast(1L)
                 if (remainingSecs <= 30L) continue
 
                 val isIdleOrEnded = timerState == TimerState.IDLE.name || timerState == TimerState.LECTURE_ENDED.name || timerState == null
                 if (isIdleOrEnded) {
-                    // Auto-start scheduled lecture immediately if no active timer is running!
+                    // Auto-start scheduled lecture immediately if no active timer is running;
+                    // on Android 12+ background FGS starts may be restricted, so fall back to notification.
                     prefs.edit()
                         .putBoolean(switchKey, true)
                         .putBoolean("pending_switch_to_lecture", false)
@@ -77,10 +84,14 @@ class LectureScheduleReceiver : BroadcastReceiver() {
                         putExtra(TimerService.EXTRA_LECTURE_SUBJECT_ID, item.subjectId)
                         putExtra(TimerService.EXTRA_LECTURE_REMAINING_SECS, remainingSecs)
                     }
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                        context.startForegroundService(serviceIntent)
-                    } else {
-                        context.startService(serviceIntent)
+                    try {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            context.startForegroundService(serviceIntent)
+                        } else {
+                            context.startService(serviceIntent)
+                        }
+                    } catch (_: Exception) {
+                        postLectureNotification(context, item, remainingSecs)
                     }
                 } else if (!isAlreadyRunningLecture) {
                     // A different study session is actively running: prompt to switch without abruptly killing it

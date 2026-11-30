@@ -34,6 +34,7 @@ class GoalReminderReceiver : BroadcastReceiver() {
                 val goalId = intent.getStringExtra(EXTRA_GOAL_ID) ?: ""
                 val goalTitle = intent.getStringExtra(EXTRA_GOAL_TITLE) ?: "Study Goal"
                 showGoalItemReminder(context, goalId, goalTitle)
+                GoalReminderScheduler.rescheduleAllGoalReminders(context)
             }
         }
     }

@@ -170,23 +170,14 @@ object CrashReporter {
                     payload.put(item)
                 }
 
-                val url = URL("$supabaseUrl/rest/v1/app_crash_reports")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("apikey", anonKey)
-                conn.setRequestProperty("Authorization", "Bearer $anonKey")
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.setRequestProperty("Prefer", "resolution=ignore-duplicates")
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                conn.doOutput = true
-
-                conn.outputStream.use { os ->
-                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
-                }
-
-                val code = conn.responseCode
-                if (code in 200..299) {
+                val resp = HttpClient.request(
+                    urlString = "$supabaseUrl/rest/v1/app_crash_reports",
+                    method = "POST",
+                    headers = HttpClient.supabaseHeaders(anonKey, extra = mapOf("Prefer" to "resolution=ignore-duplicates")),
+                    body = payload.toString(),
+                    timeoutMs = 8000
+                )
+                if (resp.isSuccessful) {
                     synchronized(CrashReporter) {
                         prefs.edit().putString(KEY_CRASH_QUEUE, "[]").apply()
                     }

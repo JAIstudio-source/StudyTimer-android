@@ -7,12 +7,12 @@ import android.content.res.Configuration
 class StudyTimerApp : Application() {
     override fun attachBaseContext(base: Context) {
         val config = Configuration(base.resources.configuration)
-        config.fontScale = config.fontScale.coerceIn(0.85f, 1.05f)
+        config.fontScale = config.fontScale.coerceIn(0.85f, 2.0f)
         super.attachBaseContext(base.createConfigurationContext(config))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
-        newConfig.fontScale = newConfig.fontScale.coerceIn(0.85f, 1.05f)
+        newConfig.fontScale = newConfig.fontScale.coerceIn(0.85f, 2.0f)
         super.onConfigurationChanged(newConfig)
     }
 

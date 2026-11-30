@@ -214,14 +214,39 @@ object WallpaperManager {
         return File(context.filesDir, LIVE_VIDEO_THUMB_FILE_NAME)
     }
 
+    fun decodeSampledBitmap(context: Context, file: File): Bitmap? {
+        return try {
+            val dm = context.resources.displayMetrics
+            val reqW = dm.widthPixels.coerceAtLeast(1080)
+            val reqH = dm.heightPixels.coerceAtLeast(1920)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            var inSampleSize = 1
+            if (opts.outHeight > reqH || opts.outWidth > reqW) {
+                val halfH = opts.outHeight / 2
+                val halfW = opts.outWidth / 2
+                while ((halfH / inSampleSize) >= reqH && (halfW / inSampleSize) >= reqW) {
+                    inSampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun saveCustomWallpaperFromUri(context: Context, uri: Uri): Boolean {
         return try {
             val input = context.contentResolver.openInputStream(uri) ?: return false
             val file = getCustomWallpaperFile(context)
-            FileOutputStream(file).use { out ->
-                input.copyTo(out)
+            input.use { inp ->
+                FileOutputStream(file).use { out ->
+                    inp.copyTo(out)
+                }
             }
-            input.close()
             setWallpaperType(context, TYPE_STATIC)
             true
         } catch (_: Exception) {
@@ -452,7 +477,7 @@ object WallpaperManager {
         } else if (type == TYPE_STATIC) {
             val file = getCustomWallpaperFile(context)
             if (file.exists()) {
-                val bm = BitmapFactory.decodeFile(file.absolutePath)
+                val bm = decodeSampledBitmap(context, file)
                 if (bm != null) {
                     val iv = ImageView(context).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP

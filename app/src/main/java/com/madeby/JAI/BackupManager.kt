@@ -227,7 +227,7 @@ class BackupManager(private val context: Context) {
 
     fun triggerAutoRestoreIfPresent() {
         val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        if (sharedPrefs.all.isNotEmpty()) return
+        if (hasLocalStudyData()) return
 
         try {
             val file = getBackupFile()
@@ -375,18 +375,9 @@ class BackupManager(private val context: Context) {
         return false
     }
 
-    private val intPrefKeys = setOf(
-        "customBg", "customPrimary", "customHue", "customSecondary", "customSecondaryHue",
-        "current_streak", "selected_days_filter", "reminder_hour", "reminder_minute"
-    )
-    private val stringPrefKeys = setOf(
-        "timerState", "pre_pause_state", "prePauseState", "timer_mode", "timerMode", "selected_theme_key",
-        "time_format_pref", "custom_display_name", "auth_user_name", "auth_profile_image_uri",
-        "profile_bio", "profile_study_target_grade", "profile_field_of_study", "profile_avatar_url"
-    )
-    private val stringSetPrefKeys = setOf(
-        "app_blocker_blocked_packages", "streak_frozen_dates", "hidden_subjects_set"
-    )
+    private val intPrefKeys get() = SyncPrefSchema.INT_PREF_KEYS
+    private val stringPrefKeys get() = SyncPrefSchema.STRING_PREF_KEYS
+    private val stringSetPrefKeys get() = SyncPrefSchema.STRING_SET_PREF_KEYS
 
     private fun sanitizeAndBuildPreferences(sourceJson: JSONObject, editor: android.content.SharedPreferences.Editor) {
         val keys = sourceJson.keys()

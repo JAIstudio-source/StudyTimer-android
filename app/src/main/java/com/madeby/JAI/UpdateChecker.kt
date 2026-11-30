@@ -48,13 +48,31 @@ data class UpdateInfo(
      * without installing this mandatory update.
      */
     fun isHardBlocked(currentVersion: Long): Boolean =
-        (versionCode > currentVersion && forceUpdate) || (currentVersion < minSupportedVersionCode)
+        versionCode > currentVersion && (forceUpdate || currentVersion < minSupportedVersionCode)
 }
 
 object UpdateChecker {
 
     private const val MANIFEST_URL = "https://raw.githubusercontent.com/JAIstudio-source/StudyTimer/main/version.json"
     private const val FALLBACK_URL = "https://studytimer.site/?download=true"
+    private val TRUSTED_HOSTS = setOf(
+        "github.com",
+        "raw.githubusercontent.com",
+        "studytimer.site",
+        "jaistudio-source.github.io"
+    )
+
+    fun isTrustedExternalUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        return try {
+            val parsed = URL(rawUrl.trim())
+            if (!parsed.protocol.equals("https", ignoreCase = true)) return false
+            val host = parsed.host.lowercase()
+            TRUSTED_HOSTS.any { host == it || host.endsWith(".$it") }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
         runCatching { fetch() }.getOrNull()
@@ -74,8 +92,10 @@ object UpdateChecker {
             val json = JSONObject(body)
             val versionCode = json.optInt("versionCode", -1)
             val versionName = json.optString("versionName", "")
-            val url = json.optString("url", "").ifBlank { FALLBACK_URL }
-            val apkUrl = json.optString("apkUrl", "").ifBlank { null }
+            val rawUrl = json.optString("url", "").ifBlank { FALLBACK_URL }
+            val url = if (isTrustedExternalUrl(rawUrl)) rawUrl else FALLBACK_URL
+            val rawApkUrl = json.optString("apkUrl", "").ifBlank { null }
+            val apkUrl = rawApkUrl?.takeIf { isTrustedExternalUrl(it) }
             val releaseNotes = if (json.has("releaseNotes") && !json.isNull("releaseNotes")) {
                 json.optString("releaseNotes").ifBlank { null }
             } else null
@@ -86,15 +106,17 @@ object UpdateChecker {
             if (json.has("broadcast") && !json.isNull("broadcast")) {
                 val bObj = json.optJSONObject("broadcast")
                 if (bObj != null) {
+                    val bId = bObj.optString("id", "").trim()
                     val msg = bObj.optString("message", "")
-                    if (msg.isNotBlank()) {
+                    if (bId.isNotEmpty() && msg.isNotBlank()) {
+                        val rawActionUrl = bObj.optString("actionUrl", "").ifBlank { null }
                         broadcast = BroadcastMessage(
-                            id = bObj.optString("id", "").ifBlank { "broadcast_${System.currentTimeMillis()}" },
+                            id = bId,
                             title = bObj.optString("title", "Announcement"),
                             message = msg,
                             type = bObj.optString("type", "info"),
                             canDismiss = bObj.optBoolean("canDismiss", true),
-                            actionUrl = bObj.optString("actionUrl", "").ifBlank { null },
+                            actionUrl = rawActionUrl?.takeIf { isTrustedExternalUrl(it) },
                             actionText = bObj.optString("actionText", "").ifBlank { null },
                             minVersionCode = bObj.optInt("minVersionCode", 0),
                             maxVersionCode = bObj.optInt("maxVersionCode", Int.MAX_VALUE)

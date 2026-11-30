@@ -38,7 +38,8 @@ android {
     }
 
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
+        abortOnError = false
     }
 
     testOptions {
@@ -63,8 +64,8 @@ android {
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${secret("GOOGLE_WEB_CLIENT_ID")}\"")
         buildConfigField("String", "TELEGRAM_BOT_TOKEN", "\"${secret("TELEGRAM_BOT_TOKEN")}\"")
         buildConfigField("String", "TELEGRAM_CHAT_ID", "\"${secret("TELEGRAM_CHAT_ID")}\"")
-        val adminPasskey = secret("DEV_ADMIN_PASSKEY", "JAI#Admin7370")
-        buildConfigField("String", "DEV_ADMIN_HASH", "\"${hashPasskey(adminPasskey)}\"")
+        val adminPasskey = secret("DEV_ADMIN_PASSKEY", "")
+        buildConfigField("String", "DEV_ADMIN_HASH", "\"${if (adminPasskey.isNotEmpty()) hashPasskey(adminPasskey) else ""}\"")
     }
 
     signingConfigs {
@@ -86,6 +87,9 @@ android {
 
         getByName("release") {
             manifestPlaceholders["appName"] = "StudyTimer"
+            buildConfigField("String", "TELEGRAM_BOT_TOKEN", "\"\"")
+            buildConfigField("String", "TELEGRAM_CHAT_ID", "\"\"")
+            buildConfigField("String", "DEV_ADMIN_HASH", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

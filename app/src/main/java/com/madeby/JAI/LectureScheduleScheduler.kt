@@ -76,7 +76,7 @@ object LectureScheduleScheduler {
                 set(Calendar.MINUTE, m)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
-                if (timeInMillis <= nowMs + 10_000L) {
+                if (timeInMillis <= nowMs) {
                     add(Calendar.DAY_OF_YEAR, 1)
                 }
             }
@@ -108,11 +108,17 @@ object LectureScheduleScheduler {
         try {
             if (exact) {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pending)
-            } else {
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pending)
+            } else {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, targetMs, pending)
             }
         } catch (_: Exception) {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, targetMs, pending)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, targetMs, pending)
+            } else {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, targetMs, pending)
+            }
         }
     }
 

@@ -323,8 +323,6 @@ object AppAnalytics {
                     for (i in 0 until array.length()) {
                         eventsToSend.add(array.getJSONObject(i))
                     }
-                    // Immediately clear local queue so events are never re-uploaded if server is cleared
-                    prefs.edit().putString(KEY_OFFLINE_EVENTS, "[]").putLong(KEY_LAST_FLUSH_TIME, now).apply()
                 }
 
                 val payload = JSONArray()
@@ -332,21 +330,25 @@ object AppAnalytics {
                     payload.put(evt)
                 }
 
-                val url = URL("$supabaseUrl/rest/v1/app_analytics_events")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("apikey", anonKey)
-                conn.setRequestProperty("Authorization", "Bearer $anonKey")
-                conn.setRequestProperty("Content-Type", "application/json")
-                conn.connectTimeout = 7000
-                conn.readTimeout = 7000
-                conn.doOutput = true
-
-                conn.outputStream.use { os ->
-                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                val resp = HttpClient.request(
+                    urlString = "$supabaseUrl/rest/v1/app_analytics_events",
+                    method = "POST",
+                    headers = HttpClient.supabaseHeaders(anonKey),
+                    body = payload.toString(),
+                    timeoutMs = 7000
+                )
+                val code = resp.code
+                if (code in 200..299) {
+                    synchronized(AppAnalytics) {
+                        val currentStr = prefs.getString(KEY_OFFLINE_EVENTS, "[]") ?: "[]"
+                        val currentArr = try { JSONArray(currentStr) } catch (_: Exception) { JSONArray() }
+                        val remaining = JSONArray()
+                        for (i in eventsToSend.size until currentArr.length()) {
+                            remaining.put(currentArr.getJSONObject(i))
+                        }
+                        prefs.edit().putString(KEY_OFFLINE_EVENTS, remaining.toString()).putLong(KEY_LAST_FLUSH_TIME, now).apply()
+                    }
                 }
-
-                val code = conn.responseCode
                 android.util.Log.d("AppAnalytics", "flushEvents HTTP response code: $code")
             } catch (e: Exception) {
                 android.util.Log.e("AppAnalytics", "flushEvents error", e)

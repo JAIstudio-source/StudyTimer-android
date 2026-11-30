@@ -42,6 +42,7 @@ class SystemDialogHelper(private val activity: MainActivity) {
         negativeText: String? = null,
         onNegative: (() -> Unit)? = null
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
         val dialog = Dialog(activity)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val content = LinearLayout(activity).apply {
@@ -122,6 +123,7 @@ class SystemDialogHelper(private val activity: MainActivity) {
     }
 
     fun showBatteryOptimizationDialog() {
+        if (activity.isFinishing || activity.isDestroyed) return
         if (batteryOptDialogRef?.isShowing == true) return
         val dialog = Dialog(activity)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
@@ -224,6 +226,10 @@ class SystemDialogHelper(private val activity: MainActivity) {
     }
 
     fun openUpdateUrl(url: String) {
+        if (!UpdateChecker.isTrustedExternalUrl(url)) {
+            AppToast.show(activity, activity.getString(R.string.toast_update_page_failed))
+            return
+        }
         try {
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {
@@ -423,8 +429,13 @@ class SystemDialogHelper(private val activity: MainActivity) {
                     setMargins(0, 0, dp(10), 0)
                 }
                 setOnClickListener {
+                    val actionUrl = broadcast.actionUrl
+                    if (!UpdateChecker.isTrustedExternalUrl(actionUrl)) {
+                        AppToast.show(activity, "Untrusted link blocked.")
+                        return@setOnClickListener
+                    }
                     try {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(broadcast.actionUrl)))
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(actionUrl)))
                     } catch (_: Exception) {
                         AppToast.show(activity, "Could not open link.")
                     }

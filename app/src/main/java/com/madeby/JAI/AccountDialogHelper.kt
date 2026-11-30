@@ -300,15 +300,18 @@ class AccountDialogHelper(private val activity: MainActivity) {
     }
 
     fun showRestoreConfirmDialog(uri: Uri) {
-        val meta = backupManager.inspectBackupMetadata(uri)
-        val currentLocalTs = backupManager.getLastModifiedTimestamp()
-        val isOlderThanLocal = meta != null && meta.lastModifiedTimestamp > 0L && meta.lastModifiedTimestamp < currentLocalTs - 60000L
-        val backupDateStr = if (meta != null && meta.backupCreatedAt > 0L) {
-            val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
-            sdf.format(Date(meta.backupCreatedAt))
-        } else "Unknown Date"
+        activity.lifecycleScope.launch {
+            val (meta, currentLocalTs) = withContext(Dispatchers.IO) {
+                backupManager.inspectBackupMetadata(uri) to backupManager.getLastModifiedTimestamp()
+            }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
+            val isOlderThanLocal = meta != null && meta.lastModifiedTimestamp > 0L && meta.lastModifiedTimestamp < currentLocalTs - 60000L
+            val backupDateStr = if (meta != null && meta.backupCreatedAt > 0L) {
+                val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+                sdf.format(Date(meta.backupCreatedAt))
+            } else "Unknown Date"
 
-        val dialog = Dialog(activity)
+            val dialog = Dialog(activity)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -375,28 +378,33 @@ class AccountDialogHelper(private val activity: MainActivity) {
         dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         dialog.window?.setLayout((activity.resources.displayMetrics.widthPixels * 0.88f).toInt(), android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
         dialog.show()
+        }
     }
 
     private fun performImportWithCloudConflictCheck(uri: Uri) {
-        val success = backupManager.importDataFromJSON(uri, allowCloudSync = false)
-        if (!success) {
-            AppToast.show(activity, activity.getString(R.string.toast_backup_parse_failed))
-            return
-        }
-
-        AppToast.show(activity, activity.getString(R.string.toast_logs_restored))
-        themeCoordinator.applyThemeCoordinates()
-        activity.tabPageCache.clear()
-
-        if (!AuthManager.isLoggedIn(activity)) {
-            activity.recreate()
-            return
-        }
-
         activity.lifecycleScope.launch {
+            val success = withContext(Dispatchers.IO) {
+                backupManager.importDataFromJSON(uri, allowCloudSync = false)
+            }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
+            if (!success) {
+                AppToast.show(activity, activity.getString(R.string.toast_backup_parse_failed))
+                return@launch
+            }
+
+            AppToast.show(activity, activity.getString(R.string.toast_logs_restored))
+            themeCoordinator.applyThemeCoordinates()
+            activity.tabPageCache.clear()
+
+            if (!AuthManager.isLoggedIn(activity)) {
+                activity.recreate()
+                return@launch
+            }
+
             val syncResult = withContext(Dispatchers.IO) {
                 CloudSyncManager.syncWithConflictCheck(activity)
             }
+            if (activity.isFinishing || activity.isDestroyed) return@launch
             when (syncResult) {
                 is CloudSyncManager.SyncCheckResult.Conflict -> {
                     showSyncConflictDialog(syncResult.localTimestamp, syncResult.cloudTimestamp, syncResult.cloudRecord)

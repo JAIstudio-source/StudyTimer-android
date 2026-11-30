@@ -248,7 +248,7 @@ object LeaderboardManager {
         }
 
         try {
-            val idsParam = neededUserIds.joinToString(",") { it }
+            val idsParam = neededUserIds.joinToString(",") { java.net.URLEncoder.encode(it, "UTF-8") }
             val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=in.($idsParam)&select=user_id,prefs_data,pending_profile_json")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
@@ -307,7 +307,8 @@ object LeaderboardManager {
         if (supabaseUrl.isBlank() || anonKey.isBlank()) return@withContext cached
 
         try {
-            val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$cleanId&select=user_id,prefs_data,pending_profile_json")
+            val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
+            val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedId&select=user_id,prefs_data,pending_profile_json")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("apikey", anonKey)
@@ -405,8 +406,10 @@ object LeaderboardManager {
         } catch (_: Exception) {}
 
         try {
+            val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
+            val encodedDate = java.net.URLEncoder.encode(todayStr, "UTF-8")
             // Attempt 1: HTTP DELETE on daily_leaderboard for this user & today
-            val delUrl = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$userId&study_date=eq.$todayStr")
+            val delUrl = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate")
             val delConn = delUrl.openConnection() as HttpURLConnection
             delConn.requestMethod = "DELETE"
             delConn.setRequestProperty("apikey", anonKey)
@@ -421,7 +424,7 @@ object LeaderboardManager {
             }
 
             // Attempt 2: Fallback PATCH to zero out total_seconds if DELETE is blocked by RLS
-            val patchUrl = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$userId&study_date=eq.$todayStr")
+            val patchUrl = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate")
             val patchConn = patchUrl.openConnection() as HttpURLConnection
             patchConn.requestMethod = "PATCH"
             patchConn.setRequestProperty("apikey", anonKey)
@@ -902,7 +905,9 @@ object LeaderboardManager {
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isBlank()) return null
         return try {
-            val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$userId&study_date=eq.$dateStr&select=total_seconds&limit=1")
+            val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
+            val encodedDate = java.net.URLEncoder.encode(dateStr, "UTF-8")
+            val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate&select=total_seconds&limit=1")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("apikey", anonKey)

@@ -329,6 +329,11 @@ object AmbientSoundBottomSheet {
             win.setBackgroundDrawableResource(android.R.color.transparent)
             win.setWindowAnimations(android.R.style.Animation_InputMethod)
         }
+        dialog.setOnDismissListener {
+            if (activity.currentTimerState != TimerState.STUDYING) {
+                StudyAudioManager.stopAmbient()
+            }
+        }
         dialog.show()
     }
 }

@@ -215,6 +215,7 @@ class LiveWallpaperView @JvmOverloads constructor(
             mp.prepareAsync()
         } catch (e: Exception) {
             android.util.Log.e("LiveWallpaperView", "startVideoPlayback exception", e)
+            stopVideoPlaybackOnly()
         }
     }
 

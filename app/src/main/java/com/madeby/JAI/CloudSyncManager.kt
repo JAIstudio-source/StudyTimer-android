@@ -5,6 +5,8 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +18,7 @@ import java.util.Locale
 
 object CloudSyncManager {
     private const val CLOUD_CONFLICT_SKEW_TOLERANCE_MS = 60_000L
+    private val syncMutex = Mutex()
 
     private val TRANSIENT_SYNC_KEYS = setOf(
         "accumulatedStudy",
@@ -264,6 +267,12 @@ object CloudSyncManager {
     )
 
     suspend fun syncDataToCloudDetailed(context: Context, force: Boolean = true): SyncResult = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            syncDataToCloudDetailedUnlocked(context, force)
+        }
+    }
+
+    private fun syncDataToCloudDetailedUnlocked(context: Context, force: Boolean = true): SyncResult {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         val userId = AuthManager.getUserId(context)
@@ -271,15 +280,15 @@ object CloudSyncManager {
 
         if (!isLoggedIn || userId.isNullOrBlank()) {
             Log.w("CloudSyncManager", "Cloud sync skipped: User is not signed in to a cloud account.")
-            return@withContext SyncResult(isSuccess = false, errorMessage = "Please sign in with your Google account first.", isUnauthenticated = true)
+            return SyncResult(isSuccess = false, errorMessage = "Please sign in with your Google account first.", isUnauthenticated = true)
         }
 
         if (supabaseUrl.isBlank() || anonKey.isBlank()) {
             Log.e("CloudSyncManager", "Cloud sync failed: Missing Supabase URL or Anon Key in configuration.")
-            return@withContext SyncResult(isSuccess = false, errorMessage = "Cloud configuration credentials missing.", isUnauthenticated = false)
+            return SyncResult(isSuccess = false, errorMessage = "Cloud configuration credentials missing.", isUnauthenticated = false)
         }
 
-        try {
+        return try {
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val lastSync = sharedPrefs.getLong("last_cloud_sync_timestamp", 0L)
             val lastMod = BackupManager(context).getLastModifiedTimestamp()
@@ -288,7 +297,7 @@ object CloudSyncManager {
             // Server Load Optimization: If not a forced sync and local data hasn't changed since last sync, skip upload
             if (!force && lastSync > 0L && lastMod <= lastSync && (now - lastSync) < 180_000L) {
                 Log.d("CloudSyncManager", "Skipping cloud sync: No data changes detected since last sync.")
-                return@withContext SyncResult(isSuccess = true)
+                return SyncResult(isSuccess = true)
             }
 
             try {
@@ -384,7 +393,7 @@ object CloudSyncManager {
             var payloadString = payload.toString()
             if (payloadString.length > 5 * 1024 * 1024) {
                 Log.w("CloudSyncManager", "Cloud sync payload exceeds 5MB safety limit (${payloadString.length} bytes), skipping upload.")
-                return@withContext SyncResult(isSuccess = false, errorMessage = "Cloud backup payload exceeds 5MB safety limit.")
+                return SyncResult(isSuccess = false, errorMessage = "Cloud backup payload exceeds 5MB safety limit.")
             }
             Log.d("CloudSyncManager", "Outgoing Cloud Sync Payload (${payloadString.length} bytes, prefs_data=${payload.getString("prefs_data").length} chars): timeline_entries=${entries.size}, updated_at=${maxOf(localLastMod, now)}")
 
@@ -569,11 +578,11 @@ object CloudSyncManager {
                     "Cloud sync failed (Server HTTP $code)"
                 }
                 Log.w("CloudSyncManager", "$fullErr. Raw response: $responseBody")
-                SyncResult(isSuccess = false, errorMessage = fullErr)
+                return SyncResult(isSuccess = false, errorMessage = fullErr)
             }
         } catch (e: Exception) {
             Log.e("CloudSyncManager", "Failed to sync data to cloud with exception", e)
-            SyncResult(isSuccess = false, errorMessage = "Network error: ${e.localizedMessage ?: "Unknown error"}")
+            return SyncResult(isSuccess = false, errorMessage = "Network error: ${e.localizedMessage ?: "Unknown error"}")
         }
     }
 
@@ -582,7 +591,8 @@ object CloudSyncManager {
     }
 
     suspend fun mergeCloudAndLocalData(context: Context, cloudRecord: JSONObject): Boolean = withContext(Dispatchers.IO) {
-        try {
+        syncMutex.withLock {
+            try {
             // 1. Merge Timeline Entries
             val cloudTimelineStr = cloudRecord.optString("timeline_data")
             val localTimeline = TimelineLogger.load(context)
@@ -599,18 +609,8 @@ object CloudSyncManager {
                 val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
                 val editor = sharedPrefs.edit()
                 val keys = cloudPrefs.keys()
-                val intPrefKeys = setOf(
-                    "customBg", "customPrimary", "customHue", "customSecondary", "customSecondaryHue",
-                    "current_streak", "selected_days_filter", "reminder_hour", "reminder_minute",
-                    "update_launch_count", "update_dismissed_version", "battery_opt_opens",
-                    "post_notif_rationale_shown", "pomo_completed_count", "pomodoro_study_minutes", "pomodoro_break_minutes",
-                    "daily_goal_minutes", "active_planner_goal_target_mins", "last_celebrated_streak", "pomo_long_break_interval"
-                )
-                val stringPrefKeys = setOf(
-                    "timerState", "pre_pause_state", "prePauseState", "timer_mode", "timerMode", "selected_theme_key",
-                    "time_format_pref", "custom_display_name", "auth_user_name", "auth_profile_image_uri",
-                    "profile_bio", "profile_study_target_grade", "profile_field_of_study", "profile_avatar_url"
-                )
+                val intPrefKeys = SyncPrefSchema.INT_PREF_KEYS
+                val stringPrefKeys = SyncPrefSchema.STRING_PREF_KEYS
                 val timelineEntries = TimelineLogger.load(context)
                 val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                 val timelineDates = timelineEntries.map { sdf.format(Date(it.timestamp)) }.toSet()
@@ -1014,22 +1014,29 @@ object CloudSyncManager {
 
             // 5. Mark modified and push merged result to cloud
             BackupManager(context).markDataModified()
-            syncDataToCloud(context, force = true)
+            syncDataToCloudDetailedUnlocked(context, force = true)
             BackupManager(context).runSilentAutoBackup()
             true
         } catch (e: Exception) {
             Log.e("CloudSyncManager", "Merge failed", e)
             false
         }
+        }
     }
 
     suspend fun restoreDataFromCloud(context: Context): Boolean = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            restoreDataFromCloudUnlocked(context)
+        }
+    }
+
+    private fun restoreDataFromCloudUnlocked(context: Context): Boolean {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         val userId = AuthManager.getUserId(context)
 
         if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isNullOrBlank()) {
-            return@withContext false
+            return false
         }
 
         try {
@@ -1042,16 +1049,21 @@ object CloudSyncManager {
             var url = URL("$supabaseUrl/rest/v1/user_sync_data?$queryParams")
             var conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
             conn.setRequestProperty("apikey", anonKey)
             conn.setRequestProperty("Authorization", "Bearer $authToken")
             conn.setRequestProperty("Content-Type", "application/json")
 
             var code = conn.responseCode
             if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
                 Log.w("CloudSyncManager", "Restore GET received HTTP 401 with bearer token. Retrying cleanly with anonKey...")
                 authToken = anonKey
                 conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
                 conn.setRequestProperty("apikey", anonKey)
                 conn.setRequestProperty("Authorization", "Bearer $anonKey")
                 conn.setRequestProperty("Content-Type", "application/json")
@@ -1108,6 +1120,9 @@ object CloudSyncManager {
                     } catch (_: Exception) {}
                 }
 
+                // Parse cloud JSON before clearing local preferences so malformed data never wipes local state
+                val prefsObj = if (prefsStr.isNotEmpty()) JSONObject(prefsStr) else null
+
                 if (finalUserName.isNotBlank() && finalUserName != "null") {
                     AuthManager.updateUserName(context, finalUserName.trim().take(50))
                 }
@@ -1123,22 +1138,11 @@ object CloudSyncManager {
                 val examPrefs = context.getSharedPreferences("studytimer_exam_countdowns", Context.MODE_PRIVATE)
                 examPrefs.edit().clear().commit()
 
-                if (prefsStr.isNotEmpty()) {
+                if (prefsObj != null) {
                     val editor = sharedPrefs.edit()
-                    val prefsObj = JSONObject(prefsStr)
                     val keys = prefsObj.keys()
-                    val intPrefKeys = setOf(
-                        "customBg", "customPrimary", "customHue", "customSecondary", "customSecondaryHue",
-                        "current_streak", "selected_days_filter", "reminder_hour", "reminder_minute",
-                        "update_launch_count", "update_dismissed_version", "battery_opt_opens",
-                        "post_notif_rationale_shown", "pomo_completed_count", "pomodoro_study_minutes", "pomodoro_break_minutes",
-                        "daily_goal_minutes", "active_planner_goal_target_mins", "last_celebrated_streak", "pomo_long_break_interval"
-                    )
-                    val stringPrefKeys = setOf(
-                        "timerState", "pre_pause_state", "prePauseState", "timer_mode", "timerMode", "selected_theme_key",
-                        "time_format_pref", "custom_display_name", "auth_user_name", "auth_profile_image_uri",
-                        "profile_bio", "profile_study_target_grade", "profile_field_of_study", "profile_avatar_url"
-                    )
+                    val intPrefKeys = SyncPrefSchema.INT_PREF_KEYS
+                    val stringPrefKeys = SyncPrefSchema.STRING_PREF_KEYS
                     while (keys.hasNext()) {
                         val k = keys.next()
                         when (k) {
@@ -1312,12 +1316,12 @@ object CloudSyncManager {
 
                 StatsEngine(context).sanitizeAndHealHistoricalTotals()
                 BackupManager(context).runSilentAutoBackup()
-                return@withContext true
+                return true
             }
         } catch (e: Exception) {
             Log.e("CloudSyncManager", "Failed to restore data from cloud", e)
         }
-        false
+        return false
     }
 
     suspend fun deleteUserCloudData(context: Context): Boolean = withContext(Dispatchers.IO) {
@@ -1335,10 +1339,16 @@ object CloudSyncManager {
             val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
             val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedUserId")
             val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "DELETE"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            deletedSync = conn.responseCode in 200..299
+            try {
+                conn.requestMethod = "DELETE"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("apikey", anonKey)
+                conn.setRequestProperty("Authorization", "Bearer $anonKey")
+                deletedSync = conn.responseCode in 200..299
+            } finally {
+                conn.disconnect()
+            }
         } catch (e: Exception) {
             Log.e("CloudSyncManager", "Failed to delete user_sync_data", e)
         }

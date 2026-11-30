@@ -453,14 +453,7 @@ object AppBlockerSettingsSheet {
             isFocusable = true
             setOnClickListener {
                 HapticFeedbackHelper.performMicroHaptic(activity, it)
-                try {
-                    val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-                        data = Uri.parse("package:${activity.packageName}")
-                    }
-                    activity.startActivity(intent)
-                } catch (_: Exception) {
-                    activity.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                }
+                openSettingsSafely(activity, Settings.ACTION_USAGE_ACCESS_SETTINGS)
             }
         }
         focusLockNoticeCard.addView(grantUsageFromSheetBtn)
@@ -995,14 +988,7 @@ object AppBlockerSettingsSheet {
                     setColor(if (isDark) 0x1FFFFFFF.toInt() else 0x14000000.toInt())
                 }
                 usageBtn.setOnClickListener {
-                    try {
-                        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-                            data = Uri.parse("package:${activity.packageName}")
-                        }
-                        activity.startActivity(intent)
-                    } catch (_: Exception) {
-                        activity.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                    }
+                    openSettingsSafely(activity, Settings.ACTION_USAGE_ACCESS_SETTINGS)
                 }
                 usageCard.background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
@@ -1033,15 +1019,7 @@ object AppBlockerSettingsSheet {
                     setColor(if (isDark) 0x1FFFFFFF.toInt() else 0x14000000.toInt())
                 }
                 overlayBtn.setOnClickListener {
-                    try {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${activity.packageName}")
-                        )
-                        activity.startActivity(intent)
-                    } catch (_: Exception) {
-                        activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-                    }
+                    openSettingsSafely(activity, Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
                 }
                 overlayCard.background = GradientDrawable().apply {
                     cornerRadius = dp(12).toFloat()
@@ -1124,5 +1102,22 @@ object AppBlockerSettingsSheet {
         }
 
         dialog.show()
+    }
+
+    private fun openSettingsSafely(activity: android.app.Activity, action: String) {
+        AppBlockerManager.suppressFocusLockForPermissionGrant = true
+        try {
+            val intent = Intent(action).apply {
+                data = Uri.parse("package:${activity.packageName}")
+            }
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(Intent(action))
+            } catch (_: Exception) {
+                AppBlockerManager.suppressFocusLockForPermissionGrant = false
+                AppToast.show(activity, "Settings screen unavailable on this device.")
+            }
+        }
     }
 }

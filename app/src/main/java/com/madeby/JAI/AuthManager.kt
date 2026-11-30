@@ -73,7 +73,7 @@ object AuthManager {
             putBoolean(KEY_HAS_COMPLETED_ONBOARDING, true)
             putString(KEY_USER_EMAIL, email)
             putString(KEY_USER_NAME, currentValidName)
-            putString(KEY_ACCESS_TOKEN, token)
+            putString(KEY_ACCESS_TOKEN, token?.let { encryptToken(it) })
             if (!actualUserId.isNullOrEmpty()) {
                 putString(KEY_USER_ID, actualUserId)
                 putString(KEY_LAST_ACTIVE_USER_ID, actualUserId)
@@ -129,7 +129,67 @@ object AuthManager {
 
 
     fun getAccessToken(context: Context): String? {
-        return getPrefs(context).getString(KEY_ACCESS_TOKEN, null)
+        val raw = getPrefs(context).getString(KEY_ACCESS_TOKEN, null) ?: return null
+        return decryptToken(raw)
+    }
+
+    private const val KEYSTORE_ALIAS = "StudyTimerAuthTokenKey"
+    private const val ENC_PREFIX = "enc_v1:"
+
+    private fun getOrCreateSecretKey(): javax.crypto.SecretKey? {
+        return try {
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (ks.getKey(KEYSTORE_ALIAS, null) as? javax.crypto.SecretKey) ?: run {
+                val kg = javax.crypto.KeyGenerator.getInstance(
+                    android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+                    "AndroidKeyStore"
+                )
+                kg.init(
+                    android.security.keystore.KeyGenParameterSpec.Builder(
+                        KEYSTORE_ALIAS,
+                        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                    )
+                        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .build()
+                )
+                kg.generateKey()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun encryptToken(plain: String): String {
+        return try {
+            val key = getOrCreateSecretKey() ?: return plain
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val enc = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val combined = ByteArray(iv.size + enc.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(enc, 0, combined, iv.size, enc.size)
+            ENC_PREFIX + android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+        } catch (_: Exception) {
+            plain
+        }
+    }
+
+    private fun decryptToken(stored: String): String {
+        if (!stored.startsWith(ENC_PREFIX)) return stored
+        return try {
+            val key = getOrCreateSecretKey() ?: return stored
+            val combined = android.util.Base64.decode(stored.removePrefix(ENC_PREFIX), android.util.Base64.NO_WRAP)
+            if (combined.size <= 12) return stored
+            val iv = combined.copyOfRange(0, 12)
+            val enc = combined.copyOfRange(12, combined.size)
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+            String(cipher.doFinal(enc), Charsets.UTF_8)
+        } catch (_: Exception) {
+            stored
+        }
     }
 
     fun resetLocalUserData(context: Context) {

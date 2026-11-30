@@ -110,7 +110,7 @@ object FlipToFocusManager : SensorEventListener {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
 
-        isRegistered = true
+        isRegistered = (proximitySensor != null || accelerometer != null || lightSensor != null)
     }
 
     /**
@@ -119,6 +119,7 @@ object FlipToFocusManager : SensorEventListener {
     fun stop() {
         pendingFlipRunnable?.let { handler.removeCallbacks(it) }
         pendingFlipRunnable = null
+        targetPendingState = null
         if (isRegistered) {
             sensorManager?.unregisterListener(this)
             isRegistered = false

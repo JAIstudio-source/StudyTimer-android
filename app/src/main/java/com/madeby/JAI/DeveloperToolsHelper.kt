@@ -1760,6 +1760,8 @@ object DeveloperToolsHelper {
         }
         addItem("QA", "WIDGETS, SHARING & QA", "🔄 Reset Broadcast & Update Skips", "Clears dismissed broadcast & skipped update flags", Color.parseColor("#38BDF8")) {
             activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit()
+                .remove("last_seen_broadcast_id")
+                .remove("update_dismissed_version")
                 .remove("dismissed_broadcast_id")
                 .remove("skipped_update_version")
                 .apply()
@@ -4419,6 +4421,7 @@ object DeveloperToolsHelper {
 
     fun verifyAdminPasskey(input: String): Boolean {
         if (!BuildConfig.DEBUG) return false
+        if (BuildConfig.DEV_ADMIN_HASH.isBlank()) return false
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return false
         return try {
@@ -4568,6 +4571,10 @@ object DeveloperToolsHelper {
         broadcast: BroadcastMessage,
         onResult: (success: Boolean, message: String) -> Unit
     ) {
+        if (!BuildConfig.DEBUG) {
+            onResult(false, "Broadcast publishing is disabled in release builds.")
+            return
+        }
         CoroutineScope(Dispatchers.IO).launch {
             val supabaseUrl = BuildConfig.SUPABASE_URL
             val anonKey = BuildConfig.SUPABASE_ANON_KEY
@@ -4582,6 +4589,8 @@ object DeveloperToolsHelper {
                 val url = URL("$supabaseUrl/rest/v1/app_broadcasts?on_conflict=id")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
                 conn.setRequestProperty("apikey", anonKey)
                 conn.setRequestProperty("Authorization", "Bearer $anonKey")
                 conn.setRequestProperty("Content-Type", "application/json")
@@ -4633,6 +4642,10 @@ object DeveloperToolsHelper {
         broadcastId: String? = null,
         onResult: (success: Boolean, message: String) -> Unit
     ) {
+        if (!BuildConfig.DEBUG) {
+            onResult(false, "Broadcast deactivation is disabled in release builds.")
+            return
+        }
         CoroutineScope(Dispatchers.IO).launch {
             val supabaseUrl = BuildConfig.SUPABASE_URL
             val anonKey = BuildConfig.SUPABASE_ANON_KEY
@@ -4641,10 +4654,12 @@ object DeveloperToolsHelper {
                 return@launch
             }
             try {
-                val query = if (broadcastId.isNullOrBlank()) "is_active=eq.true" else "id=eq.$broadcastId"
+                val query = if (broadcastId.isNullOrBlank()) "is_active=eq.true" else "id=eq.${java.net.URLEncoder.encode(broadcastId, "UTF-8")}"
                 val url = URL("$supabaseUrl/rest/v1/app_broadcasts?$query")
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "PATCH"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
                 conn.setRequestProperty("apikey", anonKey)
                 conn.setRequestProperty("Authorization", "Bearer $anonKey")
                 conn.setRequestProperty("Content-Type", "application/json")

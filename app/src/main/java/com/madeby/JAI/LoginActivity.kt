@@ -66,9 +66,6 @@ class LoginActivity : AppCompatActivity() {
 
                 if (!idToken.isNullOrBlank()) {
                     exchangeTokenWithSupabase(idToken, displayName, email, avatarUrl)
-                } else if (email.isNotBlank()) {
-                    // ID token empty locally but account authenticated: complete login directly
-                    completeLoginAndSync(email, displayName, null, account?.id ?: email, avatarUrl)
                 } else {
                     AppToast.show(this, "Connecting with Google via browser...")
                     launchBrowserOAuth()
@@ -254,7 +251,6 @@ class LoginActivity : AppCompatActivity() {
     private fun completeLoginAndSync(email: String, name: String, accessToken: String?, userId: String, avatarUrl: String? = null) {
         val backupMgr = BackupManager(this)
         val wasGuest = AuthManager.isGuest(this)
-        val hasLocalData = backupMgr.hasLocalStudyData()
         val isSameUser = AuthManager.isSameUser(this, userId, email)
 
         // Always create a pre-auth safety checkpoint before modifying any state
@@ -264,6 +260,9 @@ class LoginActivity : AppCompatActivity() {
             // Switched from a different signed-in user: reset current memory to avoid leaking previous user profile
             AuthManager.resetLocalUserData(this)
         }
+
+        // Compute after any user-switch reset so a wiped device restores instead of merging stale state
+        val hasLocalData = backupMgr.hasLocalStudyData()
 
         AuthManager.saveUserSession(this, email, name, accessToken, userId)
         if (!avatarUrl.isNullOrBlank()) {
@@ -313,17 +312,20 @@ class LoginActivity : AppCompatActivity() {
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
 
         if (supabaseUrl.isBlank() || anonKey.isBlank()) {
-            completeLoginAndSync(googleEmail, displayName, idToken, googleEmail, googleAvatarUrl)
+            AppToast.show(this, "Cloud sign-in is not configured in this build.", Toast.LENGTH_LONG)
             return
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
+            var conn: HttpURLConnection? = null
             try {
                 val url = URL("$supabaseUrl/auth/v1/token?grant_type=id_token")
-                val conn = url.openConnection() as HttpURLConnection
+                conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("apikey", anonKey)
                 conn.setRequestProperty("Content-Type", "application/json")
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
                 conn.doOutput = true
 
                 val payload = JSONObject().apply {
@@ -347,25 +349,33 @@ class LoginActivity : AppCompatActivity() {
                         ?: displayName.takeIf { it.isNotBlank() }
                         ?: googleEmail.substringBefore("@")
                     val email = userObj?.optString("email")?.takeIf { it.isNotBlank() } ?: googleEmail
-                    val userId = userObj?.optString("id")?.takeIf { it.isNotBlank() } ?: email
+                    val userId = userObj?.optString("id")?.takeIf { it.isNotBlank() } ?: ""
                     val avatarUrl = metaObj?.optString("avatar_url")?.takeIf { it.isNotBlank() }
                         ?: metaObj?.optString("picture")?.takeIf { it.isNotBlank() }
                         ?: metaObj?.optString("avatar")?.takeIf { it.isNotBlank() }
                         ?: googleAvatarUrl
 
-                    withContext(Dispatchers.Main) {
-                        completeLoginAndSync(email, fetchedName, accessToken, userId, avatarUrl)
+                    if (accessToken.isNotBlank() && userId.isNotBlank()) {
+                        withContext(Dispatchers.Main) {
+                            completeLoginAndSync(email, fetchedName, accessToken, userId, avatarUrl)
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            AppToast.show(this@LoginActivity, "Sign-in verification incomplete. Please try again.")
+                        }
                     }
                 } else {
                     withContext(Dispatchers.Main) {
-                        completeLoginAndSync(googleEmail, displayName, null, googleEmail, googleAvatarUrl)
+                        AppToast.show(this@LoginActivity, "Sign-in failed (HTTP $responseCode). Please try again.")
                     }
                 }
             } catch (e: Exception) {
                 Log.e("LoginActivity", "Supabase token exchange error", e)
                 withContext(Dispatchers.Main) {
-                    completeLoginAndSync(googleEmail, displayName, null, googleEmail, googleAvatarUrl)
+                    AppToast.show(this@LoginActivity, "Network error during sign-in. Please try again.")
                 }
+            } finally {
+                conn?.disconnect()
             }
         }
     }
@@ -419,9 +429,10 @@ class LoginActivity : AppCompatActivity() {
             var avatarUrl: String? = null
 
             if (supabaseUrl.isNotBlank() && anonKey.isNotBlank()) {
+                var conn: HttpURLConnection? = null
                 try {
                     val url = URL("$supabaseUrl/auth/v1/user")
-                    val conn = url.openConnection() as HttpURLConnection
+                    conn = url.openConnection() as HttpURLConnection
                     conn.requestMethod = "GET"
                     conn.setRequestProperty("apikey", anonKey)
                     conn.setRequestProperty("Authorization", "Bearer $accessToken")
@@ -442,30 +453,17 @@ class LoginActivity : AppCompatActivity() {
                     }
                 } catch (e: Exception) {
                     Log.w("LoginActivity", "Failed to fetch user from Supabase auth endpoint", e)
+                } finally {
+                    conn?.disconnect()
                 }
             }
 
-            // Fallback: parse JWT payload from accessToken if available
             if (userId.isBlank() || email.isBlank()) {
-                try {
-                    val parts = accessToken.split(".")
-                    if (parts.size >= 2) {
-                        val payloadBytes = android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING)
-                        val jwtObj = JSONObject(String(payloadBytes, Charsets.UTF_8))
-                        if (userId.isBlank()) userId = jwtObj.optString("sub")
-                        if (email.isBlank()) email = jwtObj.optString("email")
-                        if (name.isBlank()) {
-                            val meta = jwtObj.optJSONObject("user_metadata")
-                            name = meta?.optString("full_name")?.takeIf { it.isNotBlank() }
-                                ?: meta?.optString("name")?.takeIf { it.isNotBlank() }
-                                ?: email.substringBefore("@")
-                        }
-                    }
-                } catch (_: Exception) {}
+                withContext(Dispatchers.Main) {
+                    AppToast.show(this@LoginActivity, "Sign-in verification failed. Please try again.")
+                }
+                return@launch
             }
-
-            if (email.isBlank()) email = "user_${System.currentTimeMillis()}@studytimer.app"
-            if (userId.isBlank()) userId = email
             if (name.isBlank()) name = email.substringBefore("@")
 
             withContext(Dispatchers.Main) {

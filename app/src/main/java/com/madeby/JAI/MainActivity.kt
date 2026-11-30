@@ -80,7 +80,9 @@ class MainActivity : AppCompatActivity() {
     internal var currentTimerState: TimerState
         get() = timerViewModel.uiState.value.state
         set(value) {
-            timerViewModel.setTimerState(value)
+            if (timerViewModel.uiState.value.state != value) {
+                timerViewModel.setTimerState(value)
+            }
         }
     internal var currentStatsTab = AppStatsTab.OVERVIEW
     internal var currentSettingsTab = AppSettingsTab.HUB
@@ -125,7 +127,9 @@ class MainActivity : AppCompatActivity() {
     internal var timerMode: String
         get() = timerViewModel.uiState.value.mode
         set(value) {
-            timerViewModel.setTimerMode(value)
+            if (timerViewModel.uiState.value.mode != value) {
+                timerViewModel.setTimerMode(value)
+            }
         }
     internal var focusCountdownSecs: Long
         get() = timerViewModel.uiState.value.focusCountdownSecs
@@ -142,7 +146,9 @@ class MainActivity : AppCompatActivity() {
     internal var prePauseState: TimerState
         get() = timerViewModel.uiState.value.prePauseState
         set(value) {
-            timerViewModel.setPrePauseState(value)
+            if (timerViewModel.uiState.value.prePauseState != value) {
+                timerViewModel.setPrePauseState(value)
+            }
         }
 
     private var lastKeepScreenOn = -1
@@ -451,7 +457,7 @@ class MainActivity : AppCompatActivity() {
                 WallpaperManager.TYPE_STATIC -> {
                     val file = WallpaperManager.getCustomWallpaperFile(this)
                     if (file.exists()) {
-                        val bm = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+                        val bm = WallpaperManager.decodeSampledBitmap(this, file)
                         if (bm != null) {
                             wallpaperImageView?.setImageBitmap(bm)
                             wallpaperImageView?.visibility = View.VISIBLE
@@ -626,11 +632,17 @@ class MainActivity : AppCompatActivity() {
     internal val exportLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             result.data?.data?.let { uri ->
-                val success = backupManager.exportDataToJSON(uri)
-                if (success) {
-                    AppToast.show(this, R.string.toast_logs_exported)
-                } else {
-                    AppToast.show(this, R.string.toast_logs_export_failed)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val success = backupManager.exportDataToJSON(uri)
+                    withContext(Dispatchers.Main) {
+                        if (!isFinishing && !isDestroyed) {
+                            if (success) {
+                                AppToast.show(this@MainActivity, R.string.toast_logs_exported)
+                            } else {
+                                AppToast.show(this@MainActivity, R.string.toast_logs_export_failed)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3868,7 +3880,7 @@ class MainActivity : AppCompatActivity() {
         }
         AppBlockerManager.onStudyTimerResumed(this)
         val oldProfile = ProfileManager.getProfile(this)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             LeaderboardManager.syncVerifiedOfflineStudy(this@MainActivity)
             val updated = ProfileSyncService.refreshProfileStatus(this@MainActivity)
             if (oldProfile.moderationStatus == ModerationStatus.PENDING_APPROVAL && updated.moderationStatus == ModerationStatus.APPROVED) {
@@ -3977,10 +3989,19 @@ class MainActivity : AppCompatActivity() {
         inactivityCheckDialogShowing = false
     }
 
+    private val startupUpdateRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) checkForUpdates(manual = false)
+    }
+    private val startupBatteryOptRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) maybePromptBatteryOptimization()
+    }
+
     override fun onStart() {
         super.onStart()
-        handler.postDelayed({ checkForUpdates(manual = false) }, 4000)
-        handler.postDelayed({ maybePromptBatteryOptimization() }, 1200)
+        handler.removeCallbacks(startupUpdateRunnable)
+        handler.removeCallbacks(startupBatteryOptRunnable)
+        handler.postDelayed(startupUpdateRunnable, 4000)
+        handler.postDelayed(startupBatteryOptRunnable, 1200)
     }
 
     override fun onDestroy() {
@@ -3988,6 +4009,8 @@ class MainActivity : AppCompatActivity() {
         liveWallpaperView?.release()
         systemDialogHelper.dismissDialogs()
         handler.removeCallbacks(holdToEndRunnable)
+        handler.removeCallbacks(startupUpdateRunnable)
+        handler.removeCallbacks(startupBatteryOptRunnable)
         pauseBlinkAnimator?.cancel()
         pauseBlinkAnimator = null
         if (::updateRunnable.isInitialized) handler.removeCallbacks(updateRunnable)
@@ -4472,6 +4495,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        handler.removeCallbacks(startupUpdateRunnable)
+        handler.removeCallbacks(startupBatteryOptRunnable)
         hasPlayedStatsEntranceAnimation = false
         CommunityPanelBuilder.cancelActivePolling()
         if (!isChangingConfigurations && !isFinishing && currentTimerState == TimerState.STUDYING) {

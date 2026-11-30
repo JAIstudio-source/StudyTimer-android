@@ -28,7 +28,12 @@ class TimerService : Service() {
     private val COMPLETION_NOTIFICATION_ID = NotificationHelper.NOTIFICATION_ID_COMPLETION
 
     private var currentTimerState = TimerState.IDLE
-    private var lastTimestamp: Long = 0
+    private var lastElapsedSecs: Long = 0L
+    private var lastTimestamp: Long = 0L
+        set(value) {
+            field = value
+            lastElapsedSecs = if (value > 0L) android.os.SystemClock.elapsedRealtime() / 1000L else 0L
+        }
     private var accumulatedStudy: Long = 0
     private var currentBreakSeconds: Long = 0
 
@@ -84,9 +89,9 @@ class TimerService : Service() {
                 }
 
                 // Adaptive Polling:
-                // When StudyTimer is active in the foreground, 300ms is efficient and responsive.
-                // When user switches away or exits, 100ms catches distraction instantly.
-                val nextDelay = if (isSelfInForeground) 300L else 100L
+                // When StudyTimer is active in the foreground, 1000ms avoids idle CPU wakeups.
+                // When user switches away or exits, 500ms catches distraction promptly without 10x/sec drain.
+                val nextDelay = if (isSelfInForeground) 1000L else 500L
                 delay(nextDelay)
             }
         }
@@ -99,6 +104,7 @@ class TimerService : Service() {
     }
 
     companion object {
+        private val postStopSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         const val ACTION_TOGGLE = "com.madeby.JAI.ACTION_TOGGLE"
         const val ACTION_STOP = "com.madeby.JAI.ACTION_STOP"
         const val ACTION_STOP_SILENT = "com.madeby.JAI.ACTION_STOP_SILENT"
@@ -144,7 +150,9 @@ class TimerService : Service() {
             }
 
             val activeSessionDateStr = sharedPrefs.safeString("active_session_date_str", sharedPrefs.safeString("activeSessionDateStr", null))
-            val timerStateStr = sharedPrefs.safeString("timer_state", sharedPrefs.safeString("timerState", "IDLE")) ?: "IDLE"
+            val timerStateStr = sharedPrefs.safeString("timerState", null)
+                ?: sharedPrefs.safeString("timer_state", "IDLE")
+                ?: "IDLE"
 
             if (timerStateStr == "STUDYING" || timerStateStr == "BREAK") {
                 val nowSecs = System.currentTimeMillis() / 1000L
@@ -188,6 +196,9 @@ class TimerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_STOP || action == ACTION_STOP_SILENT) {
+            if (!foregroundStarted) {
+                updateForegroundNotification()
+            }
             val sharedPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val extraStudy = intent.getLongExtra("EXTRA_STUDY_SECS", 0L)
             val extraBreak = intent.getLongExtra("EXTRA_BREAK_SECS", 0L)
@@ -648,13 +659,14 @@ class TimerService : Service() {
             SubjectTagManager.finalizePomoGraceReallocation(this, origSubId)
         }
 
-        serviceScope.launch(Dispatchers.IO) {
+        val appCtx = applicationContext
+        postStopSyncScope.launch {
             try {
-                val backupMgr = BackupManager(this@TimerService)
+                val backupMgr = BackupManager(appCtx)
                 backupMgr.markDataModified()
                 backupMgr.runSilentAutoBackup()
-                if (AuthManager.isLoggedIn(this@TimerService)) {
-                    CloudSyncManager.syncDataToCloud(this@TimerService, force = true)
+                if (AuthManager.isLoggedIn(appCtx)) {
+                    CloudSyncManager.syncDataToCloud(appCtx, force = true)
                 }
             } catch (e: Exception) {
                 Log.w("TimerService", "Auto-sync after session finalize non-fatal exception", e)
@@ -795,10 +807,17 @@ class TimerService : Service() {
         StudyAudioManager.playCompletionChime(this)
     }
 
+    private var cachedLectureJson: String? = null
+    private var cachedEnabledLectures: List<LectureScheduleItem> = emptyList()
+
     private fun checkScheduledLectures(nowSecs: Long) {
         val sharedPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val jsonStr = sharedPrefs.getString("lecture_schedules_json", "[]") ?: "[]"
-        val items = loadLectureSchedulesFromJson(jsonStr).filter { it.enabled }
+        if (jsonStr != cachedLectureJson) {
+            cachedLectureJson = jsonStr
+            cachedEnabledLectures = if (jsonStr == "[]") emptyList() else loadLectureSchedulesFromJson(jsonStr).filter { it.enabled }
+        }
+        val items = cachedEnabledLectures
         if (items.isEmpty()) return
 
         val cal = Calendar.getInstance().apply { timeInMillis = nowSecs * 1000 }
@@ -867,11 +886,8 @@ class TimerService : Service() {
                 activityConfirmationPromptTime = 0L
                 cancelInactivityCheckNotification()
                 lastTimestamp = nowSecs
+                lastElapsedSecs = android.os.SystemClock.elapsedRealtime() / 1000L
                 triggerVibration()
-                try {
-                    val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-                    android.media.RingtoneManager.getRingtone(applicationContext, soundUri)?.play()
-                } catch (_: Exception) {}
                 TimelineLogger.record(this, TimerState.LECTURE_ENDED)
                 saveState()
                 updateForegroundNotification()
@@ -888,7 +904,7 @@ class TimerService : Service() {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openPending = PendingIntent.getActivity(
-            this, 5, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            this, 6, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
         val notification = NotificationCompat.Builder(this, COMPLETION_CHANNEL_ID)
@@ -1034,12 +1050,14 @@ class TimerService : Service() {
                     handleStop(completed = true)
                 }
             } else if ((currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.BREAK) && lastTimestamp > 0L) {
-                val rawGap = now - lastTimestamp
+                val nowElapsed = android.os.SystemClock.elapsedRealtime() / 1000L
+                val rawGap = if (lastElapsedSecs > 0L) (nowElapsed - lastElapsedSecs) else (now - lastTimestamp)
                 if (rawGap > MAX_ACCEPTABLE_GAP_SECS) {
                     android.util.Log.w("TimerService", "Giant time gap of ${rawGap}s detected (>10m). Resetting timer state to PAUSED to prevent 12h inflation.")
                     prePauseState = currentTimerState
                     currentTimerState = TimerState.PAUSED
                     lastTimestamp = now
+                    lastElapsedSecs = nowElapsed
                     continuousStudySecs = 0L
                     saveState()
                     updateForegroundNotification()
@@ -1166,10 +1184,7 @@ class TimerService : Service() {
                                         activityConfirmationPromptTime = 0L
                                         cancelInactivityCheckNotification()
                                         lastTimestamp = now
-                                        try {
-                                            val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-                                            android.media.RingtoneManager.getRingtone(applicationContext, soundUri)?.play()
-                                        } catch (_: Exception) {}
+                                        lastElapsedSecs = android.os.SystemClock.elapsedRealtime() / 1000L
                                         TimelineLogger.record(this, TimerState.LECTURE_ENDED)
                                         saveState()
                                         updateForegroundNotification()
@@ -1196,10 +1211,6 @@ class TimerService : Service() {
                                                 sp.edit().putBoolean("pomo_overtime_alerted", true).apply()
                                                 triggerVibration()
                                                 AppAnalytics.trackSessionEnd(this@TimerService, timerMode, accumulatedStudy, completed = true)
-                                                try {
-                                                    val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-                                                    android.media.RingtoneManager.getRingtone(applicationContext, soundUri)?.play()
-                                                } catch (_: Exception) {}
                                                 postCountdownComplete()
                                             }
                                             saveState()
@@ -1288,6 +1299,7 @@ class TimerService : Service() {
                         else -> {}
                     }
                     lastTimestamp = now
+                    lastElapsedSecs = nowElapsed
                     saveState()
                     updateForegroundNotification()
                     maybeFireGoalReached()
@@ -1630,11 +1642,35 @@ class TimerService : Service() {
 
         // 5. Post-midnight remainder (time elapsed on the new day so far)
         val postMidnightGap = if (now > midnightSecs) (now - midnightSecs).coerceIn(0L, MAX_ACCEPTABLE_GAP_SECS) else 0L
+        val rolloverGap = preMidnightGap + postMidnightGap
+        if (rolloverGap > 0L) {
+            if (currentTimerState == TimerState.STUDYING) {
+                continuousStudySecs += rolloverGap
+                if (timerMode == "COUNTDOWN" || (timerMode == "LECTURE" && lectureModeEnabled)) {
+                    focusRemainingSecs = (focusRemainingSecs - rolloverGap).coerceAtLeast(0L)
+                }
+                val activeSubjId = if (timerMode == "LECTURE" && lectureModeEnabled) {
+                    sp.getString("active_lecture_subject_id", null) ?: currentSub.id
+                } else {
+                    currentSub.id
+                }
+                val activeSubTopic = sp.getString("active_planner_goal_subtopic", null)?.takeIf { it.isNotBlank() }
+                    ?: SubjectTagManager.getSelectedSubTopic(this, activeSubjId)
+                SubjectTagManager.recordSubjectStudyTime(this, activeSubjId, rolloverGap, subTopic = activeSubTopic)
+                val activeGoalId = sp.getString("active_planner_goal_id", null)
+                if (!activeGoalId.isNullOrBlank()) {
+                    PlannerHistoryManager.recordGoalStudyTime(this, activeGoalId, rolloverGap)
+                }
+            } else if (currentTimerState == TimerState.BREAK && timerMode == "COUNTDOWN") {
+                breakRemainingSecs = (breakRemainingSecs - rolloverGap).coerceAtLeast(0L)
+            }
+        }
 
         accumulatedStudy = if (currentTimerState == TimerState.STUDYING) postMidnightGap else 0L
         currentBreakSeconds = if (currentTimerState == TimerState.BREAK) postMidnightGap else 0L
         lastLeaderboardSyncStudySecs = 0L
         lastTimestamp = now
+        lastElapsedSecs = android.os.SystemClock.elapsedRealtime() / 1000L
         activeSessionDateStr = newDateStr
 
         // 6. Ensure new day's goal exists preserving user settings
@@ -1665,6 +1701,7 @@ class TimerService : Service() {
         val sharedPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         currentTimerState = runCatching { TimerState.valueOf(sharedPrefs.safeString("timerState", "IDLE") ?: "IDLE") }.getOrDefault(TimerState.IDLE)
         lastTimestamp = sharedPrefs.safeLong("lastTimestamp", 0L)
+        lastElapsedSecs = 0L
         if (lastTimestamp > 100_000_000_000L) {
             lastTimestamp /= 1000L
             sharedPrefs.edit().putLong("lastTimestamp", lastTimestamp).apply()
@@ -1689,7 +1726,19 @@ class TimerService : Service() {
                     .putLong("${prevDay}_focus_total", prevFocus + accumulatedStudy)
                     .putLong("${prevDay}_break_total", prevBreak + currentBreakSeconds)
                     .apply()
-                TimelineLogger.recordRaw(this, "IDLE")
+                val prevDayEndMs = runCatching {
+                    val prevDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(prevDay)
+                    if (prevDate != null) {
+                        Calendar.getInstance().apply {
+                            time = prevDate
+                            set(Calendar.HOUR_OF_DAY, 23)
+                            set(Calendar.MINUTE, 59)
+                            set(Calendar.SECOND, 59)
+                            set(Calendar.MILLISECOND, 999)
+                        }.timeInMillis
+                    } else null
+                }.getOrNull() ?: (System.currentTimeMillis() - 1000L)
+                TimelineLogger.recordRaw(this, "IDLE", timestamp = prevDayEndMs)
             }
             if (currentTimerState != TimerState.STUDYING && currentTimerState != TimerState.BREAK) {
                 accumulatedStudy = 0L

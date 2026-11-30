@@ -101,11 +101,18 @@ class StudyWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.widStatusText, "● On Break")
                     views.setTextColor(R.id.widStatusText, 0xFF38BDF8.toInt()) // Sky blue
                 }
+                TimerState.LECTURE_ENDED -> {
+                    views.setTextViewText(R.id.widToggle, "☕ START BREAK")
+                    views.setTextViewText(R.id.widStop, "⏹ END")
+                    views.setViewVisibility(R.id.widStop, android.view.View.VISIBLE)
+                    views.setTextViewText(R.id.widStatusText, "● Class Complete")
+                    views.setTextColor(R.id.widStatusText, 0xFF38BDF8.toInt())
+                }
                 else -> { // IDLE
                     views.setTextViewText(R.id.widToggle, "▶ START FOCUS")
                     views.setViewVisibility(R.id.widStop, android.view.View.GONE)
                     views.setTextViewText(R.id.widStatusText, "Ready to focus")
-                    views.setTextColor(R.id.widStatusText, 0x88FFFFFF.toInt())
+                    views.setTextColor(R.id.widStatusText, if (light) 0x880F172A.toInt() else 0x88FFFFFF.toInt())
                 }
             }
 
@@ -120,7 +127,10 @@ class StudyWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widHeader, openPi)
             views.setOnClickPendingIntent(R.id.widStatsCol, openPi)
 
-            val toggleIntent = Intent(context, StudyWidgetProvider::class.java).apply { action = ACTION_TOGGLE }
+            val toggleIntent = Intent(context, StudyWidgetProvider::class.java).apply {
+                action = ACTION_TOGGLE
+                putExtra("service_action", if (state == TimerState.STUDYING) TimerService.ACTION_PAUSE else TimerService.ACTION_TOGGLE)
+            }
             val togglePi = PendingIntent.getBroadcast(
                 context, 2, toggleIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -166,8 +176,9 @@ class StudyWidgetProvider : AppWidgetProvider() {
         if (context == null) return
         when (receivedAction) {
             ACTION_TOGGLE -> {
+                val targetAction = intent.getStringExtra("service_action") ?: TimerService.ACTION_TOGGLE
                 val serviceIntent = Intent(context, TimerService::class.java).apply {
-                    action = TimerService.ACTION_TOGGLE
+                    action = targetAction
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(serviceIntent)

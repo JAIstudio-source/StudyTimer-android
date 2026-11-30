@@ -76,6 +76,7 @@ object AppBlockerManager {
      */
     fun onStudyTimerResumed(context: Context? = null) {
         emergencyBypassActive.set(false)
+        suppressFocusLockForPermissionGrant = false
         currentBlockedPackage = null
         context?.let { BlockerOverlayWindowManager.hide(it) }
     }
@@ -141,6 +142,9 @@ object AppBlockerManager {
 
     @Volatile
     private var cachedBlockedPackages: Set<String>? = null
+
+    @Volatile
+    var suppressFocusLockForPermissionGrant: Boolean = false
 
     fun parseStringSet(raw: String?): Set<String> {
         if (raw.isNullOrBlank()) return emptySet()
@@ -238,6 +242,7 @@ object AppBlockerManager {
      */
     fun onStudyTimerLeftForeground(context: Context) {
         if (!isEnabled(context)) return
+        if (suppressFocusLockForPermissionGrant) return
         if (isEmergencyBypassActive()) return
         if (!isFocusLockMode(context)) return
 
@@ -257,6 +262,11 @@ object AppBlockerManager {
 
     // --- System & Essential Package Filtering ---
 
+    @Volatile
+    private var cachedEssentialPackages: Set<String> = emptySet()
+    @Volatile
+    private var cachedEssentialPackagesTs: Long = 0L
+
     /**
      * Identifies core system packages that must never be blocked to prevent locking the device.
      */
@@ -266,22 +276,19 @@ object AppBlockerManager {
         if (packageName.startsWith("com.google.android.packageinstaller") || packageName.startsWith("com.android.packageinstaller")) return true
         if (packageName.startsWith("com.google.android.permissioncontroller") || packageName.startsWith("com.android.permissioncontroller")) return true
         if (packageName.startsWith("com.google.android.gms")) return true
-
-        // 1. Phone / Dialer
-        val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
-        val defaultDialer = telecomManager?.defaultDialerPackage
-        if (defaultDialer != null && packageName == defaultDialer) return true
         if (packageName.contains("dialer") || packageName.contains("incallui")) return true
 
-        // 2. Default SMS app
-        val defaultSms = runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
-        if (defaultSms != null && packageName == defaultSms) return true
-
-        // 3. Home Launchers
-        val homePackages = getHomeLauncherPackages(context)
-        if (homePackages.contains(packageName)) return true
-
-        return false
+        val now = System.currentTimeMillis()
+        if (now - cachedEssentialPackagesTs > 60_000L || cachedEssentialPackages.isEmpty()) {
+            val fresh = HashSet<String>()
+            val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            telecomManager?.defaultDialerPackage?.let { fresh.add(it) }
+            runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()?.let { fresh.add(it) }
+            fresh.addAll(getHomeLauncherPackages(context))
+            cachedEssentialPackages = fresh
+            cachedEssentialPackagesTs = now
+        }
+        return cachedEssentialPackages.contains(packageName)
     }
 
     private fun getHomeLauncherPackages(context: Context): Set<String> {
@@ -354,6 +361,7 @@ object AppBlockerManager {
         }
 
         if (isFirstInit) {
+            cachedBlockedPackages = defaultBlockedSet
             prefs.edit()
                 .putBoolean(KEY_INITIALIZED, true)
                 .putStringSet(KEY_BLOCKED_PACKAGES, defaultBlockedSet)

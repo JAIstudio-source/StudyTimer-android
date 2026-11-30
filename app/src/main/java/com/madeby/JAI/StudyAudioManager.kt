@@ -2,7 +2,10 @@ package com.madeby.JAI
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import android.util.Log
 
 data class ChimeToneItem(
@@ -162,32 +165,117 @@ object StudyAudioManager {
     /**
      * Plays the completion chime if enabled by the user.
      */
+    private var audioManagerRef: AudioManager? = null
+    private var ambientFocusRequest: AudioFocusRequest? = null
+    private var pausedByAudioFocus = false
+    private var lastAmbientContext: Context? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByAudioFocus = false
+                stopAmbient()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (isPlayingAmbient()) {
+                    pausedByAudioFocus = true
+                    pauseAmbient()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                try {
+                    val vol = (lastAmbientContext?.let { getAmbientVolume(it) } ?: 0.5f) * 0.25f
+                    ambientPlayer?.setVolume(vol, vol)
+                } catch (_: Exception) {}
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                val ctx = lastAmbientContext
+                if (pausedByAudioFocus && ctx != null) {
+                    pausedByAudioFocus = false
+                    resumeAmbient(ctx)
+                } else if (ctx != null) {
+                    try {
+                        val vol = getAmbientVolume(ctx)
+                        ambientPlayer?.setVolume(vol, vol)
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    private fun requestAmbientAudioFocus(context: Context, attrs: AudioAttributes): Boolean {
+        val am = (context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager) ?: return true
+        audioManagerRef = am
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+            ambientFocusRequest = req
+            am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    private fun abandonAmbientAudioFocus() {
+        val am = audioManagerRef ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ambientFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            ambientFocusRequest = null
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(focusChangeListener)
+        }
+    }
+
+    private fun createPreparedPlayer(context: Context, rawResId: Int, attrs: AudioAttributes): MediaPlayer? {
+        val mp = MediaPlayer()
+        return try {
+            mp.setAudioAttributes(attrs)
+            context.applicationContext.resources.openRawResourceFd(rawResId).use { afd ->
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            mp.prepare()
+            mp
+        } catch (e: Exception) {
+            try { mp.release() } catch (_: Exception) {}
+            Log.e(TAG, "Failed to prepare MediaPlayer", e)
+            null
+        }
+    }
+
     fun playCompletionChime(context: Context) {
         if (!isChimeEnabled(context)) return
 
         val chimeId = getSelectedChime(context)
         val item = CHIME_OPTIONS.find { it.id == chimeId } ?: CHIME_OPTIONS[0]
 
+        var mp: MediaPlayer? = null
         try {
             chimePlayer?.release()
             chimePlayer = null
 
-            val mp = MediaPlayer.create(context.applicationContext, item.rawResId) ?: return
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            mp = createPreparedPlayer(context, item.rawResId, attrs) ?: return
+            mp.setOnErrorListener { player, _, _ ->
+                try { player.release() } catch (_: Exception) {}
+                if (chimePlayer == player) chimePlayer = null
+                true
+            }
             mp.setOnCompletionListener {
-                try {
-                    it.release()
-                } catch (_: Exception) {}
+                try { it.release() } catch (_: Exception) {}
                 if (chimePlayer == it) chimePlayer = null
             }
             chimePlayer = mp
             mp.start()
         } catch (e: Exception) {
+            try { mp?.release() } catch (_: Exception) {}
+            if (chimePlayer == mp) chimePlayer = null
             Log.e(TAG, "Failed to play completion chime", e)
         }
     }
@@ -197,26 +285,30 @@ object StudyAudioManager {
      */
     fun playChimePreview(context: Context, chimeId: String) {
         val item = CHIME_OPTIONS.find { it.id == chimeId } ?: return
+        var mp: MediaPlayer? = null
         try {
             previewPlayer?.release()
             previewPlayer = null
 
-            val mp = MediaPlayer.create(context.applicationContext, item.rawResId) ?: return
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            mp = createPreparedPlayer(context, item.rawResId, attrs) ?: return
+            mp.setOnErrorListener { player, _, _ ->
+                try { player.release() } catch (_: Exception) {}
+                if (previewPlayer == player) previewPlayer = null
+                true
+            }
             mp.setOnCompletionListener {
-                try {
-                    it.release()
-                } catch (_: Exception) {}
+                try { it.release() } catch (_: Exception) {}
                 if (previewPlayer == it) previewPlayer = null
             }
             previewPlayer = mp
             mp.start()
         } catch (e: Exception) {
+            try { mp?.release() } catch (_: Exception) {}
+            if (previewPlayer == mp) previewPlayer = null
             Log.e(TAG, "Failed to play chime preview", e)
         }
     }
@@ -240,6 +332,13 @@ object StudyAudioManager {
         val volume = getAmbientVolume(context)
 
         try {
+            lastAmbientContext = context.applicationContext
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            if (!requestAmbientAudioFocus(context, attrs)) return
+
             // If already playing the same sound, just ensure volume and playing
             if (ambientPlayer != null) {
                 try {
@@ -256,13 +355,11 @@ object StudyAudioManager {
                 }
             }
 
-            val mp = MediaPlayer.create(context.applicationContext, soundItem.rawResId) ?: return
-            mp.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
+            val mp = createPreparedPlayer(context, soundItem.rawResId, attrs) ?: return
+            mp.setOnErrorListener { _, _, _ ->
+                stopAmbient()
+                true
+            }
             mp.isLooping = true
             mp.setVolume(volume, volume)
             ambientPlayer = mp
@@ -323,6 +420,7 @@ object StudyAudioManager {
             Log.e(TAG, "Failed to stop ambient sound", e)
         } finally {
             ambientPlayer = null
+            abandonAmbientAudioFocus()
         }
     }
 

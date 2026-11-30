@@ -50,6 +50,10 @@ object GoalReminderScheduler {
                 add(Calendar.DAY_OF_YEAR, 1)
             }
         }
+        scheduleAlarmSafe(alarmManager, cal.timeInMillis, pending)
+    }
+
+    private fun scheduleAlarmSafe(alarmManager: AlarmManager, triggerAtMillis: Long, pending: PendingIntent) {
         val exact = when {
             Build.VERSION.SDK_INT < Build.VERSION_CODES.M -> false
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> alarmManager.canScheduleExactAlarms()
@@ -57,12 +61,18 @@ object GoalReminderScheduler {
         }
         try {
             if (exact) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
             } else {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
+                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
             }
         } catch (_: Exception) {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            } else {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            }
         }
     }
 
@@ -106,20 +116,7 @@ object GoalReminderScheduler {
             }
         }
 
-        val exact = when {
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.M -> false
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> alarmManager.canScheduleExactAlarms()
-            else -> true
-        }
-        try {
-            if (exact) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
-            } else {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
-            }
-        } catch (_: Exception) {
-            alarmManager.set(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pending)
-        }
+        scheduleAlarmSafe(alarmManager, cal.timeInMillis, pending)
     }
 
     fun cancelGoalReminder(context: Context, goalId: String) {

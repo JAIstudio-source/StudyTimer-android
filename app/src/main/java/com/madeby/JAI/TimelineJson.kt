@@ -140,7 +140,9 @@ internal fun parseTimelineJson(raw: String): List<TimelineEntry> {
                 if (key == "t") ts = raw.substring(start, i).toLongOrNull() ?: 0L
             }
         }
-        entries.add(TimelineEntry(ts, state, id, subId, subName, subColor))
+        if (ts > 0L || state.isNotEmpty()) {
+            entries.add(TimelineEntry(ts, state, id, subId, subName, subColor))
+        }
     }
     return entries
 }

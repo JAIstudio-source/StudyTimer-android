@@ -64,130 +64,35 @@ object NotificationHelper {
             nm.createNotificationChannel(timerChannel)
         }
 
-        // 2. Completion Channel (Pomodoro / Session Finished)
-        if (nm.getNotificationChannel(CHANNEL_COMPLETION) == null) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .build()
+        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
+            .build()
 
-            val completionChannel = NotificationChannel(
-                CHANNEL_COMPLETION,
-                context.getString(R.string.channel_completion_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.channel_completion_desc)
-                enableVibration(false)
-                setSound(soundUri, audioAttributes)
-                setShowBadge(true)
+        val soundChannels = listOf(
+            Triple(CHANNEL_COMPLETION, R.string.channel_completion_name to R.string.channel_completion_desc, false),
+            Triple(CHANNEL_GOAL_REMINDER, R.string.goal_channel_name to R.string.goal_channel_desc, true),
+            Triple(CHANNEL_LECTURE, R.string.channel_lecture_name to R.string.channel_lecture_desc, true),
+            Triple(CHANNEL_INACTIVITY, R.string.channel_inactivity_name to R.string.channel_inactivity_desc, true),
+            Triple(CHANNEL_MILESTONES, R.string.channel_milestones_name to R.string.channel_milestones_desc, true),
+            Triple(CHANNEL_FESTIVALS, R.string.channel_festivals_name to R.string.channel_festivals_desc, true)
+        )
+
+        for ((channelId, resPair, vibrate) in soundChannels) {
+            if (nm.getNotificationChannel(channelId) == null) {
+                val channel = NotificationChannel(
+                    channelId,
+                    context.getString(resPair.first),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = context.getString(resPair.second)
+                    enableVibration(vibrate)
+                    setSound(soundUri, audioAttributes)
+                    setShowBadge(true)
+                }
+                nm.createNotificationChannel(channel)
             }
-            nm.createNotificationChannel(completionChannel)
-        }
-
-        // 3. Goal Reminder Channel
-        if (nm.getNotificationChannel(CHANNEL_GOAL_REMINDER) == null) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .build()
-
-            val goalChannel = NotificationChannel(
-                CHANNEL_GOAL_REMINDER,
-                context.getString(R.string.goal_channel_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.goal_channel_desc)
-                enableVibration(true)
-                setSound(soundUri, audioAttributes)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(goalChannel)
-        }
-
-        // 4. Lecture / Timetable Schedule Reminders Channel
-        if (nm.getNotificationChannel(CHANNEL_LECTURE) == null) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .build()
-
-            val lectureChannel = NotificationChannel(
-                CHANNEL_LECTURE,
-                context.getString(R.string.channel_lecture_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.channel_lecture_desc)
-                enableVibration(true)
-                setSound(soundUri, audioAttributes)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(lectureChannel)
-        }
-
-        // 5. Timer Inactivity & Safety Check Channel
-        if (nm.getNotificationChannel(CHANNEL_INACTIVITY) == null) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .build()
-
-            val inactivityChannel = NotificationChannel(
-                CHANNEL_INACTIVITY,
-                context.getString(R.string.channel_inactivity_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.channel_inactivity_desc)
-                enableVibration(true)
-                setSound(soundUri, audioAttributes)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(inactivityChannel)
-        }
-
-        // 6. Streaks & Milestones Channel
-        if (nm.getNotificationChannel(CHANNEL_MILESTONES) == null) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .build()
-
-            val milestoneChannel = NotificationChannel(
-                CHANNEL_MILESTONES,
-                context.getString(R.string.channel_milestones_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.channel_milestones_desc)
-                enableVibration(true)
-                setSound(soundUri, audioAttributes)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(milestoneChannel)
-        }
-
-        // 7. Festival Greetings Channel
-        if (nm.getNotificationChannel(CHANNEL_FESTIVALS) == null) {
-            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val audioAttributes = AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
-                .build()
-
-            val festChannel = NotificationChannel(
-                CHANNEL_FESTIVALS,
-                context.getString(R.string.channel_festivals_name),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = context.getString(R.string.channel_festivals_desc)
-                enableVibration(true)
-                setSound(soundUri, audioAttributes)
-                setShowBadge(true)
-            }
-            nm.createNotificationChannel(festChannel)
         }
     }
 }

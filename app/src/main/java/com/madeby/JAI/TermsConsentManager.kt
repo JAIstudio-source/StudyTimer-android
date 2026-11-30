@@ -50,17 +50,6 @@ object TermsConsentManager {
         // 1. Post to user_terms_consents audit table
         var success = false
         try {
-            val url = URL("$supabaseUrl/rest/v1/user_terms_consents")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("Prefer", "return=minimal")
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.doOutput = true
-
             val payload = JSONObject().apply {
                 put("user_id", userId)
                 put("user_email", email)
@@ -75,16 +64,18 @@ object TermsConsentManager {
                 put("platform", "android")
             }
 
-            conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            val code = conn.responseCode
-            if (code in 200..299) {
+            val resp = HttpClient.request(
+                urlString = "$supabaseUrl/rest/v1/user_terms_consents",
+                method = "POST",
+                headers = HttpClient.supabaseHeaders(anonKey, extra = mapOf("Prefer" to "return=minimal")),
+                body = payload.toString(),
+                timeoutMs = 8000
+            )
+            if (resp.isSuccessful) {
                 success = true
                 Log.d(TAG, "Successfully recorded user consent to Supabase: $isoTimestamp")
             } else {
-                Log.w(TAG, "Failed to record user consent on Supabase HTTP $code")
+                Log.w(TAG, "Failed to record user consent on Supabase HTTP ${resp.code}")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error posting consent audit record", e)
