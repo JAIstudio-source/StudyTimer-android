@@ -1690,7 +1690,10 @@ class MainActivity : AppCompatActivity() {
             .start()
     }
 
+    private var timerRingNeedsSnap = true
+
     private fun buildFocusPanel() {
+        timerRingNeedsSnap = true
         panelContainer.removeAllViews()
         FocusPanelBuilder(this).build()
     }
@@ -2983,7 +2986,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun showBreakDurationDialog() = BreakAndLectureDialogHelper(this).showBreakDurationDialog()
 
-    private fun updateTimerRing(showCountdown: Boolean) {
+    private fun updateTimerRing(showCountdown: Boolean, animate: Boolean = true) {
         if (!::timerRing.isInitialized) return
         val shouldShowCountdownRing = (timerMode == "COUNTDOWN") && !isLandscapeMode()
         timerRing.visibility = if (shouldShowCountdownRing) View.VISIBLE else View.GONE
@@ -2991,6 +2994,9 @@ class MainActivity : AppCompatActivity() {
             timerRing.setTimerActive(false)
             return
         }
+
+        val shouldAnimate = animate && !timerRingNeedsSnap
+        timerRingNeedsSnap = false
 
         val isPomoWhite = isPomodoroPureWhiteActive()
         val isDark = themeCoordinator.isDarkMode()
@@ -3006,7 +3012,7 @@ class MainActivity : AppCompatActivity() {
         timerRing.setTimerActive(isActive)
 
         if (currentTimerState == TimerState.IDLE) {
-            timerRing.setProgress(1f, primaryRingColor, track)
+            timerRing.setProgress(1f, primaryRingColor, track, animate = shouldAnimate)
             return
         }
 
@@ -3023,19 +3029,19 @@ class MainActivity : AppCompatActivity() {
             studying && focusCountdownSecs > 0 -> {
                 if (focusRemainingSecs < 0L) {
                     val overtimeRingColor = if (isPomoWhite) 0xFF000000.toInt() else Color.parseColor("#F59E0B")
-                    timerRing.setProgress(1f, overtimeRingColor, track)
+                    timerRing.setProgress(1f, overtimeRingColor, track, animate = shouldAnimate)
                 } else {
-                    timerRing.setProgress((focusRemainingSecs.toFloat() / focusCountdownSecs).coerceIn(0f, 1f), primaryRingColor, track)
+                    timerRing.setProgress((focusRemainingSecs.toFloat() / focusCountdownSecs).coerceIn(0f, 1f), primaryRingColor, track, animate = shouldAnimate)
                 }
             }
             breaking && breakCountdownSecs > 0L -> {
-                timerRing.setProgress((breakRemainingSecs.toFloat() / breakCountdownSecs).coerceIn(0f, 1f), breakRingColor, track)
+                timerRing.setProgress((breakRemainingSecs.toFloat() / breakCountdownSecs).coerceIn(0f, 1f), breakRingColor, track, animate = shouldAnimate)
             }
             breaking -> {
-                timerRing.setProgress(1f, breakRingColor, track)
+                timerRing.setProgress(1f, breakRingColor, track, animate = shouldAnimate)
             }
             else -> {
-                timerRing.setProgress(1f, primaryRingColor, track)
+                timerRing.setProgress(1f, primaryRingColor, track, animate = shouldAnimate)
             }
         }
     }

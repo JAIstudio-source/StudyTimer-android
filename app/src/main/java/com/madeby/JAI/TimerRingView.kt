@@ -79,9 +79,14 @@ class TimerRingView(context: Context) : View(context) {
         val f = fraction.coerceIn(0f, 1f)
         val target = f * 360f
         val colorChanged = color != this.color || track != this.trackColor
-        if (!colorChanged && abs(target - targetDeg) < 0.02f) return
+        val targetUnchanged = abs(target - targetDeg) < 0.02f
+        if (!colorChanged && targetUnchanged) return
         this.color = color
         this.trackColor = track
+        if (targetUnchanged && animator?.isRunning == true) {
+            invalidate()
+            return
+        }
         targetDeg = target
         val from = sweepDeg
         if (!animate || !animatorsEnabled() || abs(target - from) < 0.02f) {
