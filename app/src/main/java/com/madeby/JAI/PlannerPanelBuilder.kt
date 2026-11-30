@@ -7344,6 +7344,26 @@ class PlannerPanelBuilder(private val host: MainActivity) {
                     }
                     saveLectureSchedulesToJson(currentSchedules)
                     LectureScheduleScheduler.scheduleAll(host)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        val am = host.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager
+                        if (am != null && !am.canScheduleExactAlarms()) {
+                            host.showCustomDialog(
+                                badge = "EXACT ALARMS",
+                                title = "Allow Alarms & Reminders",
+                                message = "To start scheduled classes on time in the background, please allow Alarms & reminders for StudyTimer.",
+                                positiveText = "OPEN SETTINGS",
+                                onPositive = {
+                                    try {
+                                        val intent = android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                            data = android.net.Uri.parse("package:${host.packageName}")
+                                        }
+                                        host.startActivity(intent)
+                                    } catch (_: Exception) {}
+                                },
+                                negativeText = "LATER"
+                            )
+                        }
+                    }
                     dialog.dismiss()
                     showLectureScheduleManagerDialog()
                 }

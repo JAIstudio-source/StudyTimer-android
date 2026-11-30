@@ -61,36 +61,8 @@ class FocusPanelBuilder(private val host: MainActivity) {
             val isBrightUnderTimer = WallpaperManager.isBackgroundUnderTimerBright(this)
             val isBrightSurface = if (isWallpaperActive) isBrightUnderTimer else (isPomoWhite || !themeCoordinator.isDarkMode())
 
-            // 1. Universal Top Header (Profile + Streak on left, Sound button + Settings gear on right)
-            val isAmbientEnabled = StudyAudioManager.isAmbientEnabled(this)
-            val soundButton: View? = if (isAmbientEnabled) {
-                AppCompatImageView(this).apply {
-                    setImageDrawable(ContextCompat.getDrawable(this@with, R.drawable.ic_music_note))
-                    val iconBg = if (isPomoWhite) {
-                        GradientDrawable().apply {
-                            shape = GradientDrawable.OVAL
-                            setColor(0xFFF1F5F9.toInt())
-                        }
-                    } else {
-                        themeCoordinator.createGlassIconBackground(tintedColor(themeCoordinator.primaryColor, if (themeCoordinator.isDarkMode()) 65 else 90))
-                    }
-                    background = iconBg
-                    setColorFilter(if (isPomoWhite) 0xFF0F172A.toInt() else themeCoordinator.primaryColor)
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
-                    contentDescription = "Background focus sounds"
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        AmbientSoundBottomSheet.show(host) {
-                            host.buildCurrentPanel()
-                        }
-                    }
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-                }
-            } else null
-
-            navHeader = UniversalHeaderHelper.createHeader(this, extraRightView = soundButton).apply {
+            // 1. Universal Top Header (Profile + Streak on left, Settings gear on right)
+            navHeader = UniversalHeaderHelper.createHeader(this, extraRightView = null).apply {
                 visibility = View.VISIBLE
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,

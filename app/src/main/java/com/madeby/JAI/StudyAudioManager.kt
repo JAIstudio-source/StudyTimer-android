@@ -105,18 +105,11 @@ object StudyAudioManager {
         prefs.edit().putString(KEY_CHIME_CHOICE, chimeId).apply()
     }
 
-    fun isAmbientEnabled(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return try {
-            prefs.getBoolean(KEY_AMBIENT_ENABLED, false)
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun isAmbientEnabled(context: Context): Boolean = false
 
     fun setAmbientEnabled(context: Context, enabled: Boolean) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putBoolean(KEY_AMBIENT_ENABLED, enabled).apply()
+        prefs.edit().putBoolean(KEY_AMBIENT_ENABLED, false).apply()
     }
 
     fun getSelectedAmbient(context: Context): String {
@@ -246,6 +239,10 @@ object StudyAudioManager {
         }
     }
 
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var chimeTimeoutRunnable: Runnable? = null
+    private var previewTimeoutRunnable: Runnable? = null
+
     fun playCompletionChime(context: Context) {
         if (!isChimeEnabled(context)) return
 
@@ -254,6 +251,7 @@ object StudyAudioManager {
 
         var mp: MediaPlayer? = null
         try {
+            chimeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
             chimePlayer?.release()
             chimePlayer = null
 
@@ -263,16 +261,31 @@ object StudyAudioManager {
                 .build()
             mp = createPreparedPlayer(context, item.rawResId, attrs) ?: return
             mp.setOnErrorListener { player, _, _ ->
+                chimeTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                 try { player.release() } catch (_: Exception) {}
                 if (chimePlayer == player) chimePlayer = null
                 true
             }
             mp.setOnCompletionListener {
+                chimeTimeoutRunnable?.let { r -> mainHandler.removeCallbacks(r) }
                 try { it.release() } catch (_: Exception) {}
                 if (chimePlayer == it) chimePlayer = null
             }
             chimePlayer = mp
             mp.start()
+            val stopTask = Runnable {
+                try {
+                    if (chimePlayer === mp) {
+                        if (mp.isPlaying) mp.stop()
+                        mp.release()
+                        chimePlayer = null
+                    }
+                } catch (_: Exception) {
+                    chimePlayer = null
+                }
+            }
+            chimeTimeoutRunnable = stopTask
+            mainHandler.postDelayed(stopTask, 2000L)
         } catch (e: Exception) {
             try { mp?.release() } catch (_: Exception) {}
             if (chimePlayer == mp) chimePlayer = null
@@ -281,12 +294,13 @@ object StudyAudioManager {
     }
 
     /**
-     * Plays a brief audio preview when user selects a chime in settings.
+     * Plays a brief audio preview when user selects a chime in settings (max 2 seconds).
      */
     fun playChimePreview(context: Context, chimeId: String) {
         val item = CHIME_OPTIONS.find { it.id == chimeId } ?: return
         var mp: MediaPlayer? = null
         try {
+            previewTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
             previewPlayer?.release()
             previewPlayer = null
 
@@ -296,16 +310,31 @@ object StudyAudioManager {
                 .build()
             mp = createPreparedPlayer(context, item.rawResId, attrs) ?: return
             mp.setOnErrorListener { player, _, _ ->
+                previewTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
                 try { player.release() } catch (_: Exception) {}
                 if (previewPlayer == player) previewPlayer = null
                 true
             }
             mp.setOnCompletionListener {
+                previewTimeoutRunnable?.let { r -> mainHandler.removeCallbacks(r) }
                 try { it.release() } catch (_: Exception) {}
                 if (previewPlayer == it) previewPlayer = null
             }
             previewPlayer = mp
             mp.start()
+            val stopTask = Runnable {
+                try {
+                    if (previewPlayer === mp) {
+                        if (mp.isPlaying) mp.stop()
+                        mp.release()
+                        previewPlayer = null
+                    }
+                } catch (_: Exception) {
+                    previewPlayer = null
+                }
+            }
+            previewTimeoutRunnable = stopTask
+            mainHandler.postDelayed(stopTask, 2000L)
         } catch (e: Exception) {
             try { mp?.release() } catch (_: Exception) {}
             if (previewPlayer == mp) previewPlayer = null

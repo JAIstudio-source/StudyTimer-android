@@ -127,6 +127,8 @@ class TasksWidgetProvider : AppWidgetProvider() {
                 // Header
                 views.setTextColor(R.id.widTasksTitle, primary)
                 views.setTextViewText(R.id.widTasksBadge, "$pendingCount pending")
+                views.setTextColor(R.id.widTasksBadge, if (light) primary else 0xFFFFFFFF.toInt())
+                views.setTextColor(R.id.widTasksEmpty, if (light) 0xFF64748B.toInt() else 0x75FFFFFF.toInt())
                 views.setTextColor(R.id.widTasksAction, primary)
 
                 // Open Planner intent

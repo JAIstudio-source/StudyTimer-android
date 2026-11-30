@@ -107,16 +107,6 @@ object AppGuideHelper {
             ),
             GuideFeature(
                 category = GuideCategory.FOCUS,
-                title = "Study Sounds",
-                description = "Play calming rain, fireplace, ocean waves, or soft bells while you study.",
-                actionLabel = "Choose",
-                onAction = { act, dlg ->
-                    dlg.dismiss()
-                    AmbientSoundBottomSheet.show(act)
-                }
-            ),
-            GuideFeature(
-                category = GuideCategory.FOCUS,
                 title = "Desk Clock & Fullscreen",
                 description = "Turn your phone sideways for a clean desk clock, or tap the timer to hide buttons."
             ),
@@ -516,24 +506,7 @@ object AppGuideHelper {
     }
 
     fun maybeShowPauseSoundNudge(host: MainActivity, force: Boolean = false) {
-        val prefs = host.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        if (!force && (StudyAudioManager.isPlayingAmbient() || prefs.getBoolean("nudge_shown_pause_sounds", false))) return
-        if (!canShowNudge(host, prefs, force)) return
-
-        val delay = if (force) 0L else 450L
-        host.window.decorView.postDelayed({
-            if (host.isFinishing || host.isDestroyed) return@postDelayed
-            showNudgeCard(
-                host = host,
-                title = "Add calm study sounds?",
-                message = "Play gentle rain, fireplace, or ocean sounds in the background while you study.",
-                actionText = "Choose Sound",
-                prefFlag = "nudge_shown_pause_sounds",
-                force = force
-            ) { act ->
-                AmbientSoundBottomSheet.show(act)
-            }
-        }, delay)
+        return
     }
 
     fun maybeShowStreakFreezeNudge(host: MainActivity, streak: Int, force: Boolean = false) {

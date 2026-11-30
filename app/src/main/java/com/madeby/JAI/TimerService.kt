@@ -55,6 +55,8 @@ class TimerService : Service() {
     private var lecturePromptTimestamp: Long = 0L
     private var lectureModeEnabled: Boolean = false
     private var lastLeaderboardSyncStudySecs: Long = 0L
+    @Volatile
+    private var isLeaderboardSyncInFlight: Boolean = false
     private var sessionStartTimestampMs: Long = 0L
 
     // Anti-Cheat & Continuous Study Tracking
@@ -829,11 +831,17 @@ class TimerService : Service() {
             val startMins = parseTimeToMinutes(item.startTime) ?: continue
             val endMins = parseTimeToMinutes(item.endTime) ?: continue
 
-            if (currentMins in startMins until endMins) {
+            val inSession = if (endMins >= startMins) {
+                currentMins in startMins until endMins
+            } else {
+                currentMins >= startMins || currentMins < endMins
+            }
+            if (inSession) {
                 val skipKey = "skipped_lecture_${todayStr}_${item.title}_${item.startTime}"
                 if (sharedPrefs.getBoolean(skipKey, false)) continue
 
-                val remainingSecs = ((endMins - currentMins) * 60 - currentSecs).toLong().coerceAtLeast(1L)
+                val diffMins = if (endMins >= currentMins) (endMins - currentMins) else (24 * 60 - currentMins + endMins)
+                val remainingSecs = (diffMins * 60 - currentSecs).toLong().coerceAtLeast(1L)
 
                 when (currentTimerState) {
                     TimerState.IDLE, TimerState.LECTURE_ENDED -> {
@@ -1144,20 +1152,24 @@ class TimerService : Service() {
                                 }
                             }
 
-                            if (accumulatedStudy - lastLeaderboardSyncStudySecs >= 120L) {
+                            if (!isLeaderboardSyncInFlight && accumulatedStudy - lastLeaderboardSyncStudySecs >= 60L) {
                                 val chunk = (accumulatedStudy - lastLeaderboardSyncStudySecs).toInt()
-                                lastLeaderboardSyncStudySecs = accumulatedStudy
+                                isLeaderboardSyncInFlight = true
                                 val sub = if (timerMode == "LECTURE" && lectureModeEnabled) {
                                     val lid = sp.getString("active_lecture_subject_id", null)
                                     if (lid != null) SubjectTagManager.resolveSubject(this@TimerService, lid) else SubjectTagManager.getSelectedSubject(this@TimerService)
                                 } else {
                                     SubjectTagManager.getSelectedSubject(this@TimerService)
                                 }
+                                val appCtx = applicationContext
                                 serviceScope.launch {
-                                    val synced = LeaderboardManager.syncStudyProgress(this@TimerService, chunk, isStudying = true, sub.name, sub.colorHex)
-                                    if (!synced) {
-                                        // Retain unsynced chunk so next tick or reconnection retries it
-                                        lastLeaderboardSyncStudySecs = (lastLeaderboardSyncStudySecs - chunk).coerceAtLeast(0L)
+                                    try {
+                                        val synced = LeaderboardManager.syncStudyProgress(appCtx, chunk, isStudying = true, sub.name, sub.colorHex)
+                                        if (synced) {
+                                            lastLeaderboardSyncStudySecs += chunk
+                                        }
+                                    } finally {
+                                        isLeaderboardSyncInFlight = false
                                     }
                                 }
                             }
@@ -1328,18 +1340,22 @@ class TimerService : Service() {
         val contentText = getString(R.string.notif_complete_text)
 
         val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-        val notification = NotificationCompat.Builder(this, COMPLETION_CHANNEL_ID)
+        val chimeAlreadyPlayed = StudyAudioManager.isChimeEnabled(this)
+        val builder = NotificationCompat.Builder(this, COMPLETION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_flame)
             .setContentTitle(titleText)
             .setContentText(contentText)
             .setAutoCancel(true)
-            .setSound(soundUri)
-            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
             .setContentIntent(openPending)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
+        if (chimeAlreadyPlayed) {
+            builder.setSilent(true)
+        } else {
+            builder.setSound(soundUri).setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+        }
+        val notification = builder.build()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(COMPLETION_NOTIFICATION_ID, notification)
     }
 
@@ -1352,18 +1368,22 @@ class TimerService : Service() {
             this, 5, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-        val notification = NotificationCompat.Builder(this, COMPLETION_CHANNEL_ID)
+        val chimeAlreadyPlayed = StudyAudioManager.isChimeEnabled(this)
+        val builder = NotificationCompat.Builder(this, COMPLETION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_flame)
             .setContentTitle("Break Ended · Next Session Started")
             .setContentText("Studying $subjectName. Tap to keep or switch subjects.")
             .setAutoCancel(true)
-            .setSound(soundUri)
-            .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
             .setContentIntent(openPending)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
+        if (chimeAlreadyPlayed) {
+            builder.setSilent(true)
+        } else {
+            builder.setSound(soundUri).setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+        }
+        val notification = builder.build()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(COMPLETION_NOTIFICATION_ID, notification)
     }
 

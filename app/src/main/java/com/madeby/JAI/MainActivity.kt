@@ -312,12 +312,9 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     AppToast.show(this, "Profile picture cropped. Submitting for approval...")
-                    if (currentPanel == AppPanel.SETTINGS) {
-                        navigateToPanel(AppPanel.SETTINGS)
-                    }
 
                     // Strictly route via ProfileSyncService for moderation, storage upload, and Telegram admin dispatch
-                    CoroutineScope(Dispatchers.IO).launch {
+                    lifecycleScope.launch(Dispatchers.IO) {
                         val current = ProfileManager.getProfile(this@MainActivity)
                         ProfileSyncService.submitProfile(
                             context = this@MainActivity,
@@ -326,7 +323,8 @@ class MainActivity : AppCompatActivity() {
                             targetExam = current.targetExam,
                             dailyGoalMinutes = current.dailyGoalMinutes,
                             avatarPresetId = current.avatarPresetId,
-                            avatarUrl = current.avatarUrl
+                            avatarUrl = current.avatarUrl,
+                            bypassCooldown = true
                         )
 
                         withContext(Dispatchers.Main) {
@@ -1708,6 +1706,9 @@ class MainActivity : AppCompatActivity() {
         timerRingNeedsSnap = true
         panelContainer.removeAllViews()
         FocusPanelBuilder(this).build()
+        if (::updateRunnable.isInitialized) {
+            updateRunnable.run()
+        }
     }
 
     internal fun recalculateStreak(todayExtra: Long = 0L) {

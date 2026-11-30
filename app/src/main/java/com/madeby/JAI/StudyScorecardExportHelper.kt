@@ -1201,7 +1201,9 @@ class StudyScorecardExportHelper(private val host: MainActivity) {
             })
         } else {
             val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
-            for ((idx, s) in validSessions.withIndex()) {
+            val maxRows = 8
+            val displayedSessions = if (validSessions.size > maxRows) validSessions.take(maxRows) else validSessions
+            for ((idx, s) in displayedSessions.withIndex()) {
                 val subName = s.subjectName ?: "General Study"
                 val startStr = if (s.startMs > 0) timeFmt.format(Date(s.startMs)) else "Session"
                 val endStr = if (s.endMs > 0) timeFmt.format(Date(s.endMs)) else ""
@@ -1226,6 +1228,29 @@ class StudyScorecardExportHelper(private val host: MainActivity) {
                     typeface = Typeface.MONOSPACE
                 })
                 container.addView(row)
+            }
+            if (validSessions.size > maxRows) {
+                val extraCount = validSessions.size - maxRows
+                val extraSecs = validSessions.drop(maxRows).sumOf { it.secs }
+                val summaryRow = LinearLayout(host).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(2))
+                }
+                summaryRow.addView(TextView(host).apply {
+                    text = "+ $extraCount more sessions"
+                    setTextColor(0xFF6B7280.toInt())
+                    textSize = 10.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.ITALIC)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                summaryRow.addView(TextView(host).apply {
+                    text = formatHoursMins(extraSecs)
+                    setTextColor(0xFF4B5563.toInt())
+                    textSize = 11f
+                    typeface = Typeface.MONOSPACE
+                })
+                container.addView(summaryRow)
             }
         }
 

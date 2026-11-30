@@ -214,7 +214,13 @@ object WallpaperManager {
         return File(context.filesDir, LIVE_VIDEO_THUMB_FILE_NAME)
     }
 
+    private var cachedCustomBitmap: Pair<Long, Bitmap>? = null
+
     fun decodeSampledBitmap(context: Context, file: File): Bitmap? {
+        val mod = file.lastModified()
+        cachedCustomBitmap?.let { (cachedMod, bm) ->
+            if (cachedMod == mod && !bm.isRecycled) return bm
+        }
         return try {
             val dm = context.resources.displayMetrics
             val reqW = dm.widthPixels.coerceAtLeast(1080)
@@ -230,7 +236,11 @@ object WallpaperManager {
                 }
             }
             val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
-            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            val bm = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            if (bm != null) {
+                cachedCustomBitmap = Pair(mod, bm)
+            }
+            bm
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Exception) {
@@ -240,15 +250,44 @@ object WallpaperManager {
 
     fun saveCustomWallpaperFromUri(context: Context, uri: Uri): Boolean {
         return try {
-            val input = context.contentResolver.openInputStream(uri) ?: return false
             val file = getCustomWallpaperFile(context)
-            input.use { inp ->
-                FileOutputStream(file).use { out ->
-                    inp.copyTo(out)
-                }
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val openedBounds = context.contentResolver.openInputStream(uri)?.use { inp ->
+                BitmapFactory.decodeStream(inp, null, boundsOpts)
+                true
+            } ?: false
+            if (!openedBounds || boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return false
+
+            val maxDim = 1600
+            var inSampleSize = 1
+            while ((boundsOpts.outHeight / inSampleSize) > maxDim * 2 || (boundsOpts.outWidth / inSampleSize) > maxDim * 2) {
+                inSampleSize *= 2
             }
+
+            val decodeOpts = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { inp ->
+                BitmapFactory.decodeStream(inp, null, decodeOpts)
+            } ?: return false
+
+            val finalBitmap = if (decoded.width > maxDim || decoded.height > maxDim) {
+                val scale = minOf(maxDim.toFloat() / decoded.width, maxDim.toFloat() / decoded.height)
+                val w = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            FileOutputStream(file).use { out ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            }
+            cachedCustomBitmap = Pair(file.lastModified(), finalBitmap)
             setWallpaperType(context, TYPE_STATIC)
             true
+        } catch (_: OutOfMemoryError) {
+            false
         } catch (_: Exception) {
             false
         }

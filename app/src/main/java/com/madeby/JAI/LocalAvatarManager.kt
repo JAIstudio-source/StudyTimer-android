@@ -111,6 +111,7 @@ object LocalAvatarManager {
 
     fun downloadAndSaveRemoteAvatar(context: Context, urlStr: String): Boolean {
         if (urlStr.isBlank() || !urlStr.startsWith("http")) return false
+        if (isAvatarPendingUpload(context)) return false
         return try {
             val url = java.net.URL(urlStr)
             val conn = url.openConnection() as java.net.HttpURLConnection

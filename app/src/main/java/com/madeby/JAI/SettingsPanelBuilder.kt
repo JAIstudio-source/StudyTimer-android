@@ -2653,36 +2653,6 @@ class SettingsPanelBuilder(private val host: MainActivity) {
                     }
                 }
                 soundsCard.addView(createSettingsRow("", "Vibrate When Finished", "Vibrate your phone when session finishes", vibrateSwitch))
-                soundsCard.addView(createDivider())
-
-                // 4. Background Focus Sounds Toggle
-                val isAmbientOn = StudyAudioManager.isAmbientEnabled(this)
-                val ambientSwitch = SwitchMaterial(this).apply {
-                    isChecked = isAmbientOn
-                    setOnCheckedChangeListener { _, isChecked ->
-                        StudyAudioManager.setAmbientEnabled(this@with, isChecked)
-                        if (isChecked && currentTimerState == TimerState.STUDYING) {
-                            StudyAudioManager.startAmbient(this@with)
-                        } else if (!isChecked) {
-                            StudyAudioManager.stopAmbient()
-                        }
-                    }
-                }
-                soundsCard.addView(createSettingsRow("", "Background Focus Sounds", "Play calming sounds (Rain, Waves, Fire) while studying", ambientSwitch))
-                soundsCard.addView(createDivider())
-
-                // 5. Ambient Sound Choice
-                val selectedAmbientId = StudyAudioManager.getSelectedAmbient(this)
-                val currentAmbient = StudyAudioManager.AMBIENT_OPTIONS.find { it.id == selectedAmbientId } ?: StudyAudioManager.AMBIENT_OPTIONS[0]
-                val chevron2 = ThemeCoordinator.createIconView(this, R.drawable.ic_chevron_right, themeCoordinator.primaryColor, sizeDp = 16)
-                val ambientPickerRow = createSettingsRow("", "Focus Sound Choice", "${currentAmbient.iconEmoji} ${currentAmbient.displayName}", chevron2)
-                ambientPickerRow.setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    AmbientSoundBottomSheet.show(host) {
-                        this@with.buildCurrentPanel()
-                    }
-                }
-                soundsCard.addView(ambientPickerRow)
 
                 layout.addView(soundsCard)
 

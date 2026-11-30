@@ -67,22 +67,29 @@ class MatrixGoalWidgetProvider : AppWidgetProvider() {
             for (appWidgetId in appWidgetIds) {
                 val views = RemoteViews(context.packageName, R.layout.widget_matrix_layout)
 
-                // Background
+                // Background & theme-aware text colors
                 views.setInt(
                     R.id.widMatrixRoot,
                     "setBackgroundResource",
                     if (light) R.drawable.bg_widget_light else R.drawable.bg_widget_dark
                 )
+                val textPrimary = if (light) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
+                val textSecondary = if (light) 0xFF475569.toInt() else 0x88FFFFFF.toInt()
+                val textMuted = if (light) 0xFF64748B.toInt() else 0x75FFFFFF.toInt()
 
                 // Header
                 views.setTextColor(R.id.widMatrixTitle, primary)
                 val subjectLabel = if (subject != null) "• ${subject.name}" else ""
                 views.setTextViewText(R.id.widMatrixSubject, subjectLabel)
-                views.setTextViewText(R.id.widMatrixStreak, "🔥 ${streak}d")
+                views.setTextColor(R.id.widMatrixSubject, textSecondary)
+                views.setTextViewText(R.id.widMatrixStreak, "${streak}d streak")
+                views.setTextColor(R.id.widMatrixStreak, if (light) primary else 0xFFFFFFFF.toInt())
 
                 // Time & Target
                 views.setTextViewText(R.id.widMatrixFocusTime, "${focusHours}h ${String.format("%02d", focusMinutes)}m")
+                views.setTextColor(R.id.widMatrixFocusTime, textPrimary)
                 views.setTextViewText(R.id.widMatrixTargetText, "Goal: ${goalH}h ${String.format("%02d", goalM)}m ($percent%)")
+                views.setTextColor(R.id.widMatrixTargetText, textMuted)
                 views.setTextColor(R.id.widMatrixActionHint, primary)
 
                 // Matrix visualization

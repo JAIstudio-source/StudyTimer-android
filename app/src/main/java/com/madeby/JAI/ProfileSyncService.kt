@@ -35,11 +35,12 @@ object ProfileSyncService {
         targetExam: String,
         dailyGoalMinutes: Int,
         avatarPresetId: String,
-        avatarUrl: String
+        avatarUrl: String,
+        bypassCooldown: Boolean = false
     ): SubmissionResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val elapsed = now - lastSubmitTimestamp
-        if (elapsed < SUBMIT_COOLDOWN_MS) {
+        if (!bypassCooldown && elapsed < SUBMIT_COOLDOWN_MS) {
             val waitSecs = ((SUBMIT_COOLDOWN_MS - elapsed) / 1000L).coerceAtLeast(1L)
             return@withContext SubmissionResult.NetworkError("Please wait $waitSecs seconds before submitting another profile update.")
         }
@@ -278,7 +279,6 @@ object ProfileSyncService {
         conn.setRequestProperty("apikey", anonKey)
         conn.setRequestProperty("Authorization", "Bearer $anonKey")
         conn.setRequestProperty("Content-Type", "image/jpeg")
-        conn.setRequestProperty("x-upsert", "true")
         conn.connectTimeout = 10000
         conn.readTimeout = 10000
         conn.doOutput = true
