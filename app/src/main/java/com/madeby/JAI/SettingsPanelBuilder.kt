@@ -2956,15 +2956,19 @@ class SettingsPanelBuilder(private val host: MainActivity) {
                         HapticFeedbackHelper.performMicroHaptic(host, it)
                         val curH = sharedPrefs.safeInt("reminder_hour", 20)
                         val curM = sharedPrefs.safeInt("reminder_minute", 0)
-                        val is24H = TimeFormat.is24Hour(context)
-                        android.app.TimePickerDialog(context, { _, hourOfDay, minute ->
+                        WheelTimePickerDialog.show(
+                            context = context,
+                            initialHour24 = curH,
+                            initialMinute = curM,
+                            title = "Reminder Time"
+                        ) { hourOfDay, minute ->
                             sharedPrefs.edit()
                                 .putInt("reminder_hour", hourOfDay)
                                 .putInt("reminder_minute", minute)
                                 .apply()
                             timeLabel.text = TimeFormat.formatHourMinute(context, hourOfDay, minute)
                             GoalReminderScheduler.schedule(context)
-                        }, curH, curM, is24H).show()
+                        }
                     }
                 }
                 val timeTextCol = LinearLayout(this).apply {

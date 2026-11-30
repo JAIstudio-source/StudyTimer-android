@@ -498,7 +498,7 @@ class FocusPanelBuilder(private val host: MainActivity) {
                 FontStyleManager.getTypeface(this)
             }
 
-            studyTimerDisplay = TextView(this).apply {
+            studyTimerDisplay = OdometerTimerView(this).apply {
                 text = "00:00:00"
                 isSingleLine = true
                 maxLines = 1
@@ -510,7 +510,7 @@ class FocusPanelBuilder(private val host: MainActivity) {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
             }
 
-            breakTimerDisplay = TextView(this).apply {
+            breakTimerDisplay = OdometerTimerView(this).apply {
                 text = "00:00:00"
                 isSingleLine = true
                 maxLines = 1
@@ -877,7 +877,7 @@ class FocusPanelBuilder(private val host: MainActivity) {
                 FontStyleManager.getTypeface(this)
             }
 
-            studyTimerDisplay = TextView(this).apply {
+            studyTimerDisplay = OdometerTimerView(this).apply {
                 text = "00:00:00"
                 isSingleLine = true
                 maxLines = 1
@@ -889,7 +889,7 @@ class FocusPanelBuilder(private val host: MainActivity) {
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
             }
 
-            breakTimerDisplay = TextView(this).apply {
+            breakTimerDisplay = OdometerTimerView(this).apply {
                 text = "00:00:00"
                 isSingleLine = true
                 maxLines = 1

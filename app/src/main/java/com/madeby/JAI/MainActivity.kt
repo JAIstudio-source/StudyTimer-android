@@ -523,8 +523,8 @@ class MainActivity : AppCompatActivity() {
     internal lateinit var panelContainer: LinearLayout
 
     internal lateinit var statusBadge: TextView
-    internal lateinit var studyTimerDisplay: TextView
-    internal lateinit var breakTimerDisplay: TextView
+    internal lateinit var studyTimerDisplay: OdometerTimerView
+    internal lateinit var breakTimerDisplay: OdometerTimerView
     internal lateinit var timerRing: TimerRingView
     internal lateinit var mainBtn: Button
     internal lateinit var pauseBtn: Button
@@ -4295,8 +4295,8 @@ class MainActivity : AppCompatActivity() {
         if (!isLandscape && isPortraitFullscreenActive) {
             val activeText = if (isBreaking) breakTimerDisplay.text.toString() else studyTimerDisplay.text.toString()
             val fullscreenTextSize = when {
-                hasRing && activeText.length <= 5 -> 68f
-                hasRing -> 56f
+                hasRing && activeText.length <= 5 -> 76f
+                hasRing -> 64f
                 activeText.length <= 5 -> 86f
                 else -> 78f
             }

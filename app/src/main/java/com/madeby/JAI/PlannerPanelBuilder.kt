@@ -5970,17 +5970,16 @@ class PlannerPanelBuilder(private val host: MainActivity) {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             isClickable = true
             setOnClickListener {
-                android.app.TimePickerDialog(
-                    host,
-                    { _, hourOfDay, minute ->
-                        reminderHour = hourOfDay
-                        reminderMinute = minute
-                        text = formatReminderTime(reminderHour, reminderMinute)
-                    },
-                    reminderHour,
-                    reminderMinute,
-                    false
-                ).show()
+                WheelTimePickerDialog.show(
+                    context = host,
+                    initialHour24 = reminderHour,
+                    initialMinute = reminderMinute,
+                    title = "Alert Time"
+                ) { hourOfDay, minute ->
+                    reminderHour = hourOfDay
+                    reminderMinute = minute
+                    text = formatReminderTime(reminderHour, reminderMinute)
+                }
             }
         }
         timePickerRow.addView(TextView(host).apply {
@@ -6599,17 +6598,16 @@ class PlannerPanelBuilder(private val host: MainActivity) {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             isClickable = true
             setOnClickListener {
-                android.app.TimePickerDialog(
-                    host,
-                    { _, hourOfDay, minute ->
-                        reminderHour = hourOfDay
-                        reminderMinute = minute
-                        text = formatReminderTime(reminderHour, reminderMinute)
-                    },
-                    reminderHour,
-                    reminderMinute,
-                    false
-                ).show()
+                WheelTimePickerDialog.show(
+                    context = host,
+                    initialHour24 = reminderHour,
+                    initialMinute = reminderMinute,
+                    title = "Alert Time"
+                ) { hourOfDay, minute ->
+                    reminderHour = hourOfDay
+                    reminderMinute = minute
+                    text = formatReminderTime(reminderHour, reminderMinute)
+                }
             }
         }
         timePickerRow.addView(TextView(host).apply {

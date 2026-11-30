@@ -1330,7 +1330,7 @@ object DeveloperToolsHelper {
             activity.tabPageCache.clear()
             Toast.makeText(activity, "Seeded 3 upcoming exam countdowns!", Toast.LENGTH_SHORT).show()
         }
-        addItem("PLANNER", "EXAM COUNTDOWNS", "🚨 Simulate Exam Day (0 Days Left)", "Sets an exam date to today to test 'Exam Day' urgency badge", Color.parseColor("#EF4444")) {
+        addItem("PLANNER", "EXAM COUNTDOWNS", "🚨 Simulate Exam Day (0 Days Left)", "Sets an exam date to today and fires Exam Day notification", Color.parseColor("#EF4444")) {
             val cal = Calendar.getInstance()
             val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val todayStr = df.format(cal.time)
@@ -1339,7 +1339,26 @@ object DeveloperToolsHelper {
             )
             ExamCountdownManager.saveExams(activity, todayExam)
             activity.tabPageCache.clear()
-            Toast.makeText(activity, "Set exam countdown to Today!", Toast.LENGTH_SHORT).show()
+            NotificationHelper.createAllNotificationChannels(activity)
+            val openPending = PendingIntent.getActivity(
+                activity, 5010,
+                Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val examNotif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_MILESTONES)
+                .setSmallIcon(R.drawable.ic_flame)
+                .setContentTitle("🚨 Exam is Today: Physics Major Exam")
+                .setContentText("Your scheduled exam is today. Stay calm and give it your best!")
+                .setAutoCancel(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openPending)
+                .build()
+            (activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(5010, examNotif)
+            Toast.makeText(activity, "Set exam countdown to Today & fired notification!", Toast.LENGTH_SHORT).show()
         }
         addItem("PLANNER", "EXAM COUNTDOWNS", "Clear All Exam Countdowns", "Removes all saved exam targets from the planner", Color.parseColor("#64748B")) {
             ExamCountdownManager.saveExams(activity, emptyList())
@@ -1457,13 +1476,73 @@ object DeveloperToolsHelper {
         addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🪔 Test Festival Notifications", "Preview Diwali, Holi, Eid, Christmas notifications") {
             showFestivalTestPicker(activity)
         }
-        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "📅 Trigger Class Start Notification", "Dispatches LectureScheduleReceiver start alert immediately") {
-            activity.sendBroadcast(Intent(activity, LectureScheduleReceiver::class.java).apply {
-                action = LectureScheduleReceiver.ACTION_LECTURE_START
-            })
-            Toast.makeText(activity, "Broadcasted Lecture Start event!", Toast.LENGTH_SHORT).show()
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "📅 Trigger Class Start Notification", "Posts Lecture Start heads-up notification immediately") {
+            NotificationHelper.createAllNotificationChannels(activity)
+            if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
+                Toast.makeText(activity, "OS notifications are disabled for StudyTimer!", Toast.LENGTH_LONG).show()
+                return@addItem
+            }
+            val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val firstLecture = loadLectureSchedulesFromJson(prefs.getString("lecture_schedules_json", "[]") ?: "[]")
+                .firstOrNull { it.enabled }
+            val title = firstLecture?.title ?: "Physics Lecture"
+            val startStr = firstLecture?.startTime ?: "09:00"
+            val endStr = firstLecture?.endTime ?: "10:30"
+            val openPending = PendingIntent.getActivity(
+                activity, 5001,
+                Intent(activity, MainActivity::class.java).apply {
+                    putExtra(TimerService.EXTRA_SWITCH_TO_LECTURE, true)
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_LECTURE)
+                .setSmallIcon(R.drawable.ic_small_app_logo)
+                .setContentTitle("🎓 Class Starting: $title")
+                .setContentText("Class ($startStr – $endStr) is now in session. Tap to begin.")
+                .setAutoCancel(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openPending)
+                .build()
+            (activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NotificationHelper.NOTIFICATION_ID_LECTURE, notif)
+            Toast.makeText(activity, "Fired Class Start notification ($title)!", Toast.LENGTH_SHORT).show()
+        }
+        addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🚨 Trigger Exam Today Notification", "Fires heads-up notification for an exam scheduled today") {
+            NotificationHelper.createAllNotificationChannels(activity)
+            if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
+                Toast.makeText(activity, "OS notifications are disabled for StudyTimer!", Toast.LENGTH_LONG).show()
+                return@addItem
+            }
+            val openPending = PendingIntent.getActivity(
+                activity, 5010,
+                Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(activity, NotificationHelper.CHANNEL_MILESTONES)
+                .setSmallIcon(R.drawable.ic_flame)
+                .setContentTitle("🚨 Exam is Today: Physics Major Exam")
+                .setContentText("Your scheduled exam is today. Stay calm and give it your best!")
+                .setAutoCancel(true)
+                .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(openPending)
+                .build()
+            (activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(5010, notif)
+            Toast.makeText(activity, "Fired Exam Today notification!", Toast.LENGTH_SHORT).show()
         }
         addItem("ALERTS", "CELEBRATIONS & NOTIFS", "🔔 Trigger Evening Goal Reminder", "Fires daily goal reminder notification with today's progress") {
+            NotificationHelper.createAllNotificationChannels(activity)
+            if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
+                Toast.makeText(activity, "OS notifications are disabled for StudyTimer!", Toast.LENGTH_LONG).show()
+                return@addItem
+            }
             val prefs = activity.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             val focus = prefs.getLong("${todayStr}_focus_total", 0L) + prefs.getLong("accumulatedStudy", 0L)
@@ -1489,6 +1568,11 @@ object DeveloperToolsHelper {
             Toast.makeText(activity, "Fired Daily Goal Reminder notification!", Toast.LENGTH_SHORT).show()
         }
         addItem("ALERTS", "CELEBRATIONS & NOTIFS", "✅ Trigger Session Complete Notification", "Fires timer countdown finished heads-up alert") {
+            NotificationHelper.createAllNotificationChannels(activity)
+            if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
+                Toast.makeText(activity, "OS notifications are disabled for StudyTimer!", Toast.LENGTH_LONG).show()
+                return@addItem
+            }
             val openPending = PendingIntent.getActivity(
                 activity, 0,
                 Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
@@ -1509,6 +1593,11 @@ object DeveloperToolsHelper {
             Toast.makeText(activity, "Fired Session Complete notification!", Toast.LENGTH_SHORT).show()
         }
         addItem("ALERTS", "CELEBRATIONS & NOTIFS", "💤 Trigger Inactivity / Auto-Pause Alert", "Fires study timer inactivity check notification") {
+            NotificationHelper.createAllNotificationChannels(activity)
+            if (!androidx.core.app.NotificationManagerCompat.from(activity).areNotificationsEnabled()) {
+                Toast.makeText(activity, "OS notifications are disabled for StudyTimer!", Toast.LENGTH_LONG).show()
+                return@addItem
+            }
             val openPending = PendingIntent.getActivity(
                 activity, 0,
                 Intent(activity, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP },
@@ -2072,59 +2161,33 @@ object DeveloperToolsHelper {
         }
 
         startTimeBtn.setOnClickListener {
-            val tpd = TimePickerDialog(
-                activity,
-                getPickerThemeRes(),
-                { _, hourOfDay, minute ->
-                    startCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    startCal.set(Calendar.MINUTE, minute)
-                    startCal.set(Calendar.SECOND, 0)
-                    startTimeBtn.text = "⏰ Start: ${timeFmt.format(startCal.time)}"
-                    updateDurationPreview()
-                },
-                startCal.get(Calendar.HOUR_OF_DAY),
-                startCal.get(Calendar.MINUTE),
-                false
-            )
-            tpd.setOnShowListener {
-                tpd.getButton(TimePickerDialog.BUTTON_POSITIVE)?.apply {
-                    setTextColor(themeCoordinator.primaryColor)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                }
-                tpd.getButton(TimePickerDialog.BUTTON_NEGATIVE)?.apply {
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                }
+            WheelTimePickerDialog.show(
+                context = activity,
+                initialHour24 = startCal.get(Calendar.HOUR_OF_DAY),
+                initialMinute = startCal.get(Calendar.MINUTE),
+                title = "Start Time"
+            ) { hourOfDay, minute ->
+                startCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                startCal.set(Calendar.MINUTE, minute)
+                startCal.set(Calendar.SECOND, 0)
+                startTimeBtn.text = "⏰ Start: ${timeFmt.format(startCal.time)}"
+                updateDurationPreview()
             }
-            tpd.show()
         }
 
         endTimeBtn.setOnClickListener {
-            val tpd = TimePickerDialog(
-                activity,
-                getPickerThemeRes(),
-                { _, hourOfDay, minute ->
-                    endCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    endCal.set(Calendar.MINUTE, minute)
-                    endCal.set(Calendar.SECOND, 0)
-                    endTimeBtn.text = "🏁 End: ${timeFmt.format(endCal.time)}"
-                    updateDurationPreview()
-                },
-                endCal.get(Calendar.HOUR_OF_DAY),
-                endCal.get(Calendar.MINUTE),
-                false
-            )
-            tpd.setOnShowListener {
-                tpd.getButton(TimePickerDialog.BUTTON_POSITIVE)?.apply {
-                    setTextColor(themeCoordinator.primaryColor)
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                }
-                tpd.getButton(TimePickerDialog.BUTTON_NEGATIVE)?.apply {
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                }
+            WheelTimePickerDialog.show(
+                context = activity,
+                initialHour24 = endCal.get(Calendar.HOUR_OF_DAY),
+                initialMinute = endCal.get(Calendar.MINUTE),
+                title = "End Time"
+            ) { hourOfDay, minute ->
+                endCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                endCal.set(Calendar.MINUTE, minute)
+                endCal.set(Calendar.SECOND, 0)
+                endTimeBtn.text = "🏁 End: ${timeFmt.format(endCal.time)}"
+                updateDurationPreview()
             }
-            tpd.show()
         }
 
         root.addView(datePickerBtn)
@@ -3024,19 +3087,16 @@ object DeveloperToolsHelper {
             setOnClickListener {
                 val curH = (enteredMins / 60L).toInt()
                 val curM = (enteredMins % 60L).toInt()
-                TimePickerDialog(
-                    activity,
-                    getPickerThemeRes(),
-                    { _, hourOfDay, minute ->
-                        enteredMins = (hourOfDay * 60L + minute).coerceIn(0L, 1440L)
-                        updateUI()
-                    },
-                    curH,
-                    curM,
-                    true
-                ).apply {
-                    setTitle("Set Duration (Hours : Minutes)")
-                }.show()
+                WheelTimePickerDialog.show(
+                    context = activity,
+                    initialHour24 = curH,
+                    initialMinute = curM,
+                    is24Hour = true,
+                    title = "Set Duration (Hours : Minutes)"
+                ) { hourOfDay, minute ->
+                    enteredMins = (hourOfDay * 60L + minute).coerceIn(0L, 1440L)
+                    updateUI()
+                }
             }
         }
 
@@ -3217,37 +3277,33 @@ object DeveloperToolsHelper {
         }
 
         startTimeBtn.setOnClickListener {
-            TimePickerDialog(
-                activity,
-                getPickerThemeRes(),
-                { _, hourOfDay, minute ->
-                    startCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    startCal.set(Calendar.MINUTE, minute)
-                    startCal.set(Calendar.SECOND, 0)
-                    startTimeBtn.text = "Start: ${timeFmt.format(startCal.time)}"
-                    syncFromClockWheel()
-                },
-                startCal.get(Calendar.HOUR_OF_DAY),
-                startCal.get(Calendar.MINUTE),
-                false
-            ).show()
+            WheelTimePickerDialog.show(
+                context = activity,
+                initialHour24 = startCal.get(Calendar.HOUR_OF_DAY),
+                initialMinute = startCal.get(Calendar.MINUTE),
+                title = "Start Time"
+            ) { hourOfDay, minute ->
+                startCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                startCal.set(Calendar.MINUTE, minute)
+                startCal.set(Calendar.SECOND, 0)
+                startTimeBtn.text = "Start: ${timeFmt.format(startCal.time)}"
+                syncFromClockWheel()
+            }
         }
 
         endTimeBtn.setOnClickListener {
-            TimePickerDialog(
-                activity,
-                getPickerThemeRes(),
-                { _, hourOfDay, minute ->
-                    endCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                    endCal.set(Calendar.MINUTE, minute)
-                    endCal.set(Calendar.SECOND, 0)
-                    endTimeBtn.text = "End: ${timeFmt.format(endCal.time)}"
-                    syncFromClockWheel()
-                },
-                endCal.get(Calendar.HOUR_OF_DAY),
-                endCal.get(Calendar.MINUTE),
-                false
-            ).show()
+            WheelTimePickerDialog.show(
+                context = activity,
+                initialHour24 = endCal.get(Calendar.HOUR_OF_DAY),
+                initialMinute = endCal.get(Calendar.MINUTE),
+                title = "End Time"
+            ) { hourOfDay, minute ->
+                endCal.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                endCal.set(Calendar.MINUTE, minute)
+                endCal.set(Calendar.SECOND, 0)
+                endTimeBtn.text = "End: ${timeFmt.format(endCal.time)}"
+                syncFromClockWheel()
+            }
         }
 
         content.addView(metaCard)

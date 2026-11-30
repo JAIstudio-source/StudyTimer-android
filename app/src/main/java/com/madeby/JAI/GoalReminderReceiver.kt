@@ -20,6 +20,7 @@ class GoalReminderReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        NotificationHelper.createAllNotificationChannels(context)
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
                 GoalReminderScheduler.schedule(context)

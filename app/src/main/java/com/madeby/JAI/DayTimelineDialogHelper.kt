@@ -179,12 +179,17 @@ class DayTimelineDialogHelper(private val host: MainActivity) {
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, dp(6), 0) }
             setOnClickListener {
-                android.app.TimePickerDialog(host, { _, h, m ->
+                WheelTimePickerDialog.show(
+                    context = host,
+                    initialHour24 = calStart.get(Calendar.HOUR_OF_DAY),
+                    initialMinute = calStart.get(Calendar.MINUTE),
+                    title = "Start Time"
+                ) { h, m ->
                     calStart.set(Calendar.HOUR_OF_DAY, h)
                     calStart.set(Calendar.MINUTE, m)
                     text = "Start: ${TimeFormat.formatWallClock(host, calStart.timeInMillis)}"
                     updateConflictState()
-                }, calStart.get(Calendar.HOUR_OF_DAY), calStart.get(Calendar.MINUTE), false).show()
+                }
             }
         }
         timeRow.addView(startBtn)
@@ -198,12 +203,17 @@ class DayTimelineDialogHelper(private val host: MainActivity) {
             setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(6), 0, 0, 0) }
             setOnClickListener {
-                android.app.TimePickerDialog(host, { _, h, m ->
+                WheelTimePickerDialog.show(
+                    context = host,
+                    initialHour24 = calEnd.get(Calendar.HOUR_OF_DAY),
+                    initialMinute = calEnd.get(Calendar.MINUTE),
+                    title = "End Time"
+                ) { h, m ->
                     calEnd.set(Calendar.HOUR_OF_DAY, h)
                     calEnd.set(Calendar.MINUTE, m)
                     text = "End: ${TimeFormat.formatWallClock(host, calEnd.timeInMillis)}"
                     updateConflictState()
-                }, calEnd.get(Calendar.HOUR_OF_DAY), calEnd.get(Calendar.MINUTE), false).show()
+                }
             }
         }
         timeRow.addView(endBtn)
