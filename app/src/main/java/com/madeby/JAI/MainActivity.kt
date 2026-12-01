@@ -292,7 +292,7 @@ class MainActivity : AppCompatActivity() {
                     if (!isLoggedIn) {
                         // Guest user: save locally only, do not trigger approval workflow
                         LocalAvatarManager.markAvatarPendingUpload(this, false)
-                        CoroutineScope(Dispatchers.IO).launch {
+                        lifecycleScope.launch(Dispatchers.IO) {
                             val current = ProfileManager.getProfile(this@MainActivity)
                             val targetFile = LocalAvatarManager.getAvatarFile(this@MainActivity)
                             ProfileManager.saveProfile(this@MainActivity, current.copy(
@@ -300,6 +300,7 @@ class MainActivity : AppCompatActivity() {
                                 updatedAt = System.currentTimeMillis()
                             ))
                             withContext(Dispatchers.Main) {
+                                if (isFinishing || isDestroyed) return@withContext
                                 tabPageCache.clear()
                                 buildCurrentPanel()
                                 if (currentPanel == AppPanel.SETTINGS) {
@@ -1005,19 +1006,23 @@ class MainActivity : AppCompatActivity() {
         createNotificationChannel()
 
 
-        Thread {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
-                AppAnalytics.init(this)
+                AppAnalytics.init(this@MainActivity)
                 backupManager.triggerAutoRestoreIfPresent()
                 createNotificationChannel()
-                GoalReminderScheduler.schedule(this)
-                FestivalScheduler.schedule(this)
-                FestivalManager.checkAndNotify(this)
-                migrateHistoricalDailyGoals(this)
-                checkAndResetGoalsForNewDay()
+                GoalReminderScheduler.schedule(this@MainActivity)
+                FestivalScheduler.schedule(this@MainActivity)
+                FestivalManager.checkAndNotify(this@MainActivity)
+                migrateHistoricalDailyGoals(this@MainActivity)
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        checkAndResetGoalsForNewDay()
+                    }
+                }
                 triggerAutoSyncIfEligible(force = true)
             } catch (_: Exception) {}
-        }.start()
+        }
 
         rootLayout = FrameLayout(this).apply {
             background = themeCoordinator.createBackgroundDrawable()
@@ -1650,6 +1655,9 @@ class MainActivity : AppCompatActivity() {
         applyLayoutInsetsForOrientation()
 
         if (isSamePanel || panelContainer.childCount == 0) {
+            panelContainer.animate().cancel()
+            panelContainer.translationX = 0f
+            panelContainer.alpha = 1f
             buildCurrentPanel()
             return
         }
@@ -1903,6 +1911,7 @@ class MainActivity : AppCompatActivity() {
         private val todayStrokeColor = Color.argb(180, Color.red(fillStart), Color.green(fillStart), Color.blue(fillStart))
         private val tickColor = Color.argb(120, 255, 255, 255)
         private var gradientShader: LinearGradient? = null
+        private var entranceAnimator: ValueAnimator? = null
 
         init {
             setLayerType(View.LAYER_TYPE_SOFTWARE, null)
@@ -1914,10 +1923,17 @@ class MainActivity : AppCompatActivity() {
                     progress = it.animatedValue as Float
                     invalidate()
                 }
+                entranceAnimator = anim
                 anim.start()
             } else {
                 progress = 1f
             }
+        }
+
+        override fun onDetachedFromWindow() {
+            entranceAnimator?.cancel()
+            entranceAnimator = null
+            super.onDetachedFromWindow()
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -2558,12 +2574,17 @@ class MainActivity : AppCompatActivity() {
                     checkCelebration()
                 }
             } else if (currentPanel == AppPanel.STATS || currentPanel == AppPanel.PLANNER) {
-                updateStatsLiveViews()
+                val isTimerRunning = currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.BREAK
+                if (statsDirty || (isTimerRunning && (statsLiveTickCounter++ % 4 == 0))) {
+                    updateStatsLiveViews()
+                }
             }
             handler.postDelayed(updateRunnable, 500)
         }
         handler.post(updateRunnable)
     }
+
+    private var statsLiveTickCounter = 0
 
     internal fun updateStatsLiveViews() {
         if (currentPanel != AppPanel.STATS && currentPanel != AppPanel.PLANNER) return
@@ -3143,7 +3164,12 @@ class MainActivity : AppCompatActivity() {
             lastIsBreakingState = false
             applyPortraitFullscreenLayout()
             updateVisualStyles()
-            studyTimerDisplay.text = "00:00:00"
+            studyTimerDisplay.text = if (timerMode == "COUNTDOWN") {
+                val pomoSecs = sp.safeLong("study_interval_minutes", 25L) * 60L
+                formatCountdown(pomoSecs)
+            } else {
+                "00:00:00"
+            }
             breakTimerDisplay.text = getString(R.string.break_prefix, "00:00:00")
             breakTimerDisplay.visibility = View.GONE
         }
@@ -4012,6 +4038,8 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacks(holdToEndRunnable)
         handler.removeCallbacks(startupUpdateRunnable)
         handler.removeCallbacks(startupBatteryOptRunnable)
+        cancelAutoFullscreen()
+        prewarmHandler.removeCallbacks(prewarmRunnable)
         pauseBlinkAnimator?.cancel()
         pauseBlinkAnimator = null
         if (::updateRunnable.isInitialized) handler.removeCallbacks(updateRunnable)

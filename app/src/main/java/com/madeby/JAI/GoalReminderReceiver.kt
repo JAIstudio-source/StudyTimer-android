@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -20,21 +21,30 @@ class GoalReminderReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        NotificationHelper.createAllNotificationChannels(context)
-        when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED -> {
-                GoalReminderScheduler.schedule(context)
-                GoalReminderScheduler.rescheduleAllGoalReminders(context)
-            }
-            ACTION_DAILY_REMIND -> {
-                maybeShowReminder(context)
-                GoalReminderScheduler.schedule(context)
-            }
-            ACTION_GOAL_ITEM_REMIND -> {
-                val goalId = intent.getStringExtra(EXTRA_GOAL_ID) ?: ""
-                val goalTitle = intent.getStringExtra(EXTRA_GOAL_TITLE) ?: "Study Goal"
-                showGoalItemReminder(context, goalId, goalTitle)
-                GoalReminderScheduler.rescheduleAllGoalReminders(context)
+        val pendingResult = goAsync()
+        val appCtx = context.applicationContext
+        val action = intent.action
+        val goalId = intent.getStringExtra(EXTRA_GOAL_ID) ?: ""
+        val goalTitle = intent.getStringExtra(EXTRA_GOAL_TITLE) ?: "Study Goal"
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                NotificationHelper.createAllNotificationChannels(appCtx)
+                when (action) {
+                    Intent.ACTION_BOOT_COMPLETED -> {
+                        GoalReminderScheduler.schedule(appCtx)
+                        GoalReminderScheduler.rescheduleAllGoalReminders(appCtx)
+                    }
+                    ACTION_DAILY_REMIND -> {
+                        maybeShowReminder(appCtx)
+                        GoalReminderScheduler.schedule(appCtx)
+                    }
+                    ACTION_GOAL_ITEM_REMIND -> {
+                        showGoalItemReminder(appCtx, goalId, goalTitle)
+                        GoalReminderScheduler.rescheduleAllGoalReminders(appCtx)
+                    }
+                }
+            } finally {
+                pendingResult.finish()
             }
         }
     }
@@ -63,7 +73,10 @@ class GoalReminderReceiver : BroadcastReceiver() {
                 }
             }
             if (isCompleted || !isScheduledToday) return
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.w("GoalReminderReceiver", "Failed to parse session_goals_json for goal $goalId", e)
+            return
+        }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

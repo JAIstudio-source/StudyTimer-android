@@ -179,36 +179,42 @@ object AuthManager {
     private fun decryptToken(stored: String): String {
         if (!stored.startsWith(ENC_PREFIX)) return stored
         return try {
-            val key = getOrCreateSecretKey() ?: return stored
+            val key = getOrCreateSecretKey() ?: return ""
             val combined = android.util.Base64.decode(stored.removePrefix(ENC_PREFIX), android.util.Base64.NO_WRAP)
-            if (combined.size <= 12) return stored
+            if (combined.size <= 12) return ""
             val iv = combined.copyOfRange(0, 12)
             val enc = combined.copyOfRange(12, combined.size)
             val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
             String(cipher.doFinal(enc), Charsets.UTF_8)
         } catch (_: Exception) {
-            stored
+            ""
         }
     }
 
-    fun resetLocalUserData(context: Context) {
+    fun resetLocalUserData(context: Context, createSafetySnapshot: Boolean = true) {
         try {
-            // 1. First create a local safety snapshot so guest/prior data is NEVER lost
-            BackupManager(context).createPreAuthSafetySnapshot("pre_reset")
+            if (createSafetySnapshot) {
+                // First create a local safety snapshot so guest/prior data is NEVER lost
+                BackupManager(context).createPreAuthSafetySnapshot("pre_reset")
+            }
 
-            // 2. Reset main study preferences
+            // Reset main study preferences
             context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit().clear().apply()
-            // 3. Reset custom subjects and tags
+            // Reset custom subjects and tags
             context.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE).edit().clear().apply()
-            // 4. Clear timeline logs
+            // Reset exam countdowns
+            context.getSharedPreferences("studytimer_exam_countdowns", Context.MODE_PRIVATE).edit().clear().apply()
+            // Clear timeline logs & in-memory caches
             TimelineLogger.importRaw(context, null)
-            // 5. Delete local avatar
+            SubjectTagManager.invalidateCache()
+            LeaderboardManager.clearCache()
+            // Delete local avatar
             LocalAvatarManager.deleteAvatar(context)
         } catch (_: Exception) {}
     }
 
-    fun logout(context: Context) {
+    fun logout(context: Context, createSafetySnapshot: Boolean = true) {
         AppAnalytics.onLogout(context)
         val prefs = getPrefs(context)
         prefs.edit().apply {
@@ -222,11 +228,11 @@ object AuthManager {
             remove(KEY_PROFILE_IMAGE_URI)
             apply()
         }
-        resetLocalUserData(context)
+        resetLocalUserData(context, createSafetySnapshot = createSafetySnapshot)
     }
 
     fun deleteLocalUserData(context: Context) {
-        logout(context)
+        logout(context, createSafetySnapshot = false)
     }
 
 

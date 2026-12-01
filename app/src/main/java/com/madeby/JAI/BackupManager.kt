@@ -164,13 +164,27 @@ class BackupManager(private val context: Context) {
         }
     }
 
+    private fun putSharedPrefsIntoJson(
+        sharedPrefs: android.content.SharedPreferences,
+        json: JSONObject,
+        excludedKeys: Set<String> = emptySet(),
+        excludedPrefixes: List<String> = emptyList()
+    ) {
+        for ((key, value) in sharedPrefs.all) {
+            if (key in excludedKeys || excludedPrefixes.any { key.startsWith(it) }) continue
+            if (value is Set<*>) {
+                json.put(key, org.json.JSONArray(value.toList()))
+            } else {
+                json.put(key, value)
+            }
+        }
+    }
+
     fun createPreAuthSafetySnapshot(tag: String = "pre_auth"): File? {
         return try {
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val json = JSONObject()
-            for ((key, value) in sharedPrefs.all) {
-                json.put(key, value)
-            }
+            putSharedPrefsIntoJson(sharedPrefs, json)
             putTimeline(json)
             putSubjectTags(json)
             putExamCountdowns(json)
@@ -215,13 +229,17 @@ class BackupManager(private val context: Context) {
         try {
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val json = JSONObject()
-            for ((key, value) in sharedPrefs.all) {
-                json.put(key, value)
-            }
+            putSharedPrefsIntoJson(sharedPrefs, json)
             putTimeline(json)
             putSubjectTags(json)
             putExamCountdowns(json)
-            getBackupFile().writeText(json.toString())
+            val targetFile = getBackupFile()
+            val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+            tmpFile.writeText(json.toString())
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
         } catch (_: Exception) {}
     }
 
@@ -314,11 +332,7 @@ class BackupManager(private val context: Context) {
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val json = JSONObject()
             val excludedExportKeys = setOf("active_room_json", "last_joined_room_json", "user_created_rooms_json", "dev_mock_active", "dev_mock_rooms_json")
-            for ((key, value) in sharedPrefs.all) {
-                if (key !in excludedExportKeys && !key.startsWith("dev_mock_members_")) {
-                    json.put(key, value)
-                }
-            }
+            putSharedPrefsIntoJson(sharedPrefs, json, excludedExportKeys, listOf("dev_mock_members_"))
             putTimeline(json)
             putSubjectTags(json)
             putExamCountdowns(json)
@@ -365,7 +379,10 @@ class BackupManager(private val context: Context) {
                 if (allowCloudSync && AuthManager.isLoggedIn(context)) {
                     // Safe async sync check handled by caller or background worker
                     CoroutineScope(Dispatchers.IO).launch {
-                        CloudSyncManager.syncWithConflictCheck(context)
+                        val res = CloudSyncManager.syncWithConflictCheck(context)
+                        if (res is CloudSyncManager.SyncCheckResult.Conflict) {
+                            android.util.Log.w("BackupManager", "Post-import cloud sync skipped due to newer cloud data (cloudTs=${res.cloudTimestamp}, localTs=${res.localTimestamp})")
+                        }
                     }
                 }
 
@@ -431,6 +448,8 @@ class BackupManager(private val context: Context) {
                             is Number -> {
                                 if (key in intPrefKeys) {
                                     editor.putInt(key, value.toInt())
+                                } else if (key in SyncPrefSchema.FLOAT_PREF_KEYS || value is Double || value is Float) {
+                                    editor.putFloat(key, value.toFloat())
                                 } else if (key in stringPrefKeys) {
                                     editor.putString(key, value.toString())
                                 } else {

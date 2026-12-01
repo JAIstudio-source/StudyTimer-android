@@ -429,29 +429,29 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
         }
 
         CoroutineScope(Dispatchers.Main).launch {
-            val nowMs = System.currentTimeMillis()
-            val todayRealSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(
-                host,
-                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-            ).toInt()
-            if (todayRealSecs > 0 && AuthManager.isLoggedIn(host) && LeaderboardManager.isParticipating(host) && (nowMs - lastPresenceSyncTimestamp >= 60_000L)) {
-                lastPresenceSyncTimestamp = nowMs
-                val sp = host.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-                val tState = sp.getString("timerState", "IDLE") ?: "IDLE"
-                val isStudying = (tState == "STUDYING")
-                val curSub = SubjectTagManager.getSelectedSubject(host)
-                LeaderboardManager.overrideLeaderboardDailyTotal(
+            val result = withContext(Dispatchers.IO) {
+                val nowMs = System.currentTimeMillis()
+                val todayRealSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(
                     host,
-                    todayRealSecs,
-                    isStudying = isStudying,
-                    subject = curSub.name,
-                    color = curSub.colorHex
-                )
-            }
-                val result = withContext(Dispatchers.IO) {
+                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                ).toInt()
+                if (todayRealSecs > 0 && AuthManager.isLoggedIn(host) && LeaderboardManager.isParticipating(host) && (nowMs - lastPresenceSyncTimestamp >= 60_000L)) {
+                    lastPresenceSyncTimestamp = nowMs
+                    val sp = host.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+                    val tState = sp.getString("timerState", "IDLE") ?: "IDLE"
+                    val isStudying = (tState == "STUDYING")
+                    val curSub = SubjectTagManager.getSelectedSubject(host)
+                    LeaderboardManager.overrideLeaderboardDailyTotal(
+                        host,
+                        todayRealSecs,
+                        isStudying = isStudying,
+                        subject = curSub.name,
+                        color = curSub.colorHex
+                    )
+                }
                 LeaderboardManager.fetchLeaderboard(host, selectedPeriod, forceRefresh)
             }
-            if (!root.isAttachedToWindow) {
+            if (host.isFinishing || host.isDestroyed || !root.isAttachedToWindow) {
                 onComplete?.invoke()
                 return@launch
             }

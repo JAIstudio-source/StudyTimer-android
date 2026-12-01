@@ -54,7 +54,9 @@ class TimerService : Service() {
 
     private var lecturePromptTimestamp: Long = 0L
     private var lectureModeEnabled: Boolean = false
+    @Volatile
     private var lastLeaderboardSyncStudySecs: Long = 0L
+    private var lastPeriodicCloudSyncStudySecs: Long = 0L
     @Volatile
     private var isLeaderboardSyncInFlight: Boolean = false
     private var sessionStartTimestampMs: Long = 0L
@@ -197,6 +199,8 @@ class TimerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        reconcileStartupState(this)
+        loadSavedState()
         if (action == ACTION_STOP || action == ACTION_STOP_SILENT) {
             if (!foregroundStarted) {
                 updateForegroundNotification()
@@ -214,8 +218,6 @@ class TimerService : Service() {
             }
             return START_NOT_STICKY
         }
-        reconcileStartupState(this)
-        loadSavedState()
         when (action) {
             ACTION_START_LECTURE -> {
                 val title = intent.getStringExtra(EXTRA_LECTURE_TITLE) ?: "Class"
@@ -420,6 +422,8 @@ class TimerService : Service() {
                 accumulatedStudy = 0L
                 currentBreakSeconds = 0L
                 continuousStudySecs = 0L
+                lastLeaderboardSyncStudySecs = 0L
+                lastPeriodicCloudSyncStudySecs = 0L
                 sessionStartTimestampMs = System.currentTimeMillis()
                 isPendingActivityConfirmation = false
                 activityConfirmationPromptTime = 0L
@@ -609,8 +613,8 @@ class TimerService : Service() {
         StudyWidgetProvider.refresh(this)
     }
 
-    private fun finalizeSessionStats(completed: Boolean = false, alreadyFinalized: Boolean = false) {
-        val isMicroSession = accumulatedStudy < 60L
+    private fun finalizeSessionStats(completed: Boolean = false, alreadyFinalized: Boolean = false, preserveMicroSession: Boolean = false) {
+        val isMicroSession = !preserveMicroSession && accumulatedStudy < 60L
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         val sharedPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val savedFocus = sharedPrefs.getLong("${todayStr}_focus_total", 0L)
@@ -622,6 +626,7 @@ class TimerService : Service() {
 
         val remainingSecs = if (!isMicroSession && accumulatedStudy > lastLeaderboardSyncStudySecs) (accumulatedStudy - lastLeaderboardSyncStudySecs).toInt() else 0
         lastLeaderboardSyncStudySecs = 0L
+        lastPeriodicCloudSyncStudySecs = 0L
         val currentSub = SubjectTagManager.getSelectedSubject(this)
         serviceScope.launch {
             if (remainingSecs > 0) {
@@ -632,12 +637,10 @@ class TimerService : Service() {
         }
 
         sharedPrefs.edit().apply {
-            if (!alreadyFinalized) {
-                if (!isMicroSession) {
-                    putLong("${todayStr}_focus_total", savedFocus + accumulatedStudy)
-                    if (!sharedPrefs.contains("first_study_session_date")) {
-                        putString("first_study_session_date", todayStr)
-                    }
+            if (!alreadyFinalized && !isMicroSession) {
+                putLong("${todayStr}_focus_total", savedFocus + accumulatedStudy)
+                if (!sharedPrefs.contains("first_study_session_date")) {
+                    putString("first_study_session_date", todayStr)
                 }
                 putLong("${todayStr}_break_total", savedBreak + currentBreakSeconds)
             }
@@ -682,9 +685,14 @@ class TimerService : Service() {
         val isMicroSession = accumulatedStudy < 60L
         val startTs = sessionStartTimestampMs
         sessionStartTimestampMs = 0L
+        currentTimerState = TimerState.IDLE
+        if (isMicroSession && startTs > 0L) {
+            TimelineLogger.removeEntriesSince(this, startTs)
+        } else {
+            TimelineLogger.record(this, TimerState.IDLE)
+        }
         finalizeSessionStats(completed, alreadyFinalized)
 
-        currentTimerState = TimerState.IDLE
         lastTimestamp = 0L
         accumulatedStudy = 0L
         currentBreakSeconds = 0L
@@ -696,11 +704,6 @@ class TimerService : Service() {
         isPendingActivityConfirmation = false
         activityConfirmationPromptTime = 0L
         cancelInactivityCheckNotification()
-        if (isMicroSession && startTs > 0L) {
-            TimelineLogger.removeEntriesSince(this, startTs)
-        } else {
-            TimelineLogger.record(this, TimerState.IDLE)
-        }
         val stopPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         stopPrefs.edit()
             .putBoolean("pomo_overtime_alerted", false)
@@ -724,9 +727,12 @@ class TimerService : Service() {
         val isMicroSession = accumulatedStudy < 60L
         val startTs = sessionStartTimestampMs
         sessionStartTimestampMs = 0L
-        finalizeSessionStats(completed = false, alreadyFinalized = alreadyFinalized)
-
         currentTimerState = TimerState.IDLE
+        // Silent stop is used when switching subjects/chapters mid-session:
+        // preserve the previous subject's timeline block so its time is never orphaned onto another subject.
+        TimelineLogger.record(this, TimerState.IDLE)
+        finalizeSessionStats(completed = false, alreadyFinalized = alreadyFinalized, preserveMicroSession = true)
+
         lastTimestamp = 0L
         accumulatedStudy = 0L
         currentBreakSeconds = 0L
@@ -738,9 +744,6 @@ class TimerService : Service() {
         isPendingActivityConfirmation = false
         activityConfirmationPromptTime = 0L
         cancelInactivityCheckNotification()
-        // Silent stop is used when switching subjects/chapters mid-session:
-        // preserve the previous subject's timeline block so its time is never orphaned onto another subject.
-        TimelineLogger.record(this, TimerState.IDLE)
         val stopSilentPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         stopSilentPrefs.edit()
             .putLong("focus_remaining_secs", 0L)
@@ -1153,7 +1156,8 @@ class TimerService : Service() {
                             }
 
                             if (!isLeaderboardSyncInFlight && accumulatedStudy - lastLeaderboardSyncStudySecs >= 60L) {
-                                val chunk = (accumulatedStudy - lastLeaderboardSyncStudySecs).toInt()
+                                val targetSyncSecs = accumulatedStudy
+                                val chunk = (targetSyncSecs - lastLeaderboardSyncStudySecs).toInt()
                                 isLeaderboardSyncInFlight = true
                                 val sub = if (timerMode == "LECTURE" && lectureModeEnabled) {
                                     val lid = sp.getString("active_lecture_subject_id", null)
@@ -1166,14 +1170,19 @@ class TimerService : Service() {
                                     try {
                                         val synced = LeaderboardManager.syncStudyProgress(appCtx, chunk, isStudying = true, sub.name, sub.colorHex)
                                         if (synced) {
-                                            lastLeaderboardSyncStudySecs += chunk
+                                            withContext(Dispatchers.Main) {
+                                                if (currentTimerState == TimerState.STUDYING) {
+                                                    lastLeaderboardSyncStudySecs = maxOf(lastLeaderboardSyncStudySecs, targetSyncSecs)
+                                                }
+                                            }
                                         }
                                     } finally {
                                         isLeaderboardSyncInFlight = false
                                     }
                                 }
                             }
-                            if (accumulatedStudy > 0L && accumulatedStudy % 900L == 0L) {
+                            if (accumulatedStudy > 0L && accumulatedStudy - lastPeriodicCloudSyncStudySecs >= 900L) {
+                                lastPeriodicCloudSyncStudySecs = accumulatedStudy
                                 serviceScope.launch {
                                     CloudSyncManager.syncDataToCloud(this@TimerService, force = false)
                                 }
@@ -1638,7 +1647,12 @@ class TimerService : Service() {
         TimelineLogger.recordRaw(this, "IDLE", timestamp = midnightMs - 1L)
 
         // 3. Start fresh timeline session block at 00:00:00.000 for today if still active
-        val currentSub = SubjectTagManager.getSelectedSubject(this)
+        val currentSub = if (timerMode == "LECTURE" && lectureModeEnabled) {
+            val lid = sp.getString("active_lecture_subject_id", null)
+            if (lid != null) SubjectTagManager.resolveSubject(this, lid) else SubjectTagManager.getSelectedSubject(this)
+        } else {
+            SubjectTagManager.getSelectedSubject(this)
+        }
         if (currentTimerState == TimerState.STUDYING) {
             TimelineLogger.recordRaw(
                 this,
@@ -1656,7 +1670,7 @@ class TimerService : Service() {
         if (studyForPrevDay > lastLeaderboardSyncStudySecs) {
             val chunk = (studyForPrevDay - lastLeaderboardSyncStudySecs).toInt().coerceIn(0, MAX_ACCEPTABLE_GAP_SECS.toInt())
             serviceScope.launch {
-                LeaderboardManager.syncStudyProgress(this@TimerService, chunk, isStudying = (currentTimerState == TimerState.STUDYING), currentSub.name, currentSub.colorHex, studyDate = prevDayStr)
+                LeaderboardManager.syncStudyProgress(this@TimerService, chunk, isStudying = false, currentSub.name, currentSub.colorHex, studyDate = prevDayStr)
             }
         }
 
@@ -1689,6 +1703,7 @@ class TimerService : Service() {
         accumulatedStudy = if (currentTimerState == TimerState.STUDYING) postMidnightGap else 0L
         currentBreakSeconds = if (currentTimerState == TimerState.BREAK) postMidnightGap else 0L
         lastLeaderboardSyncStudySecs = 0L
+        lastPeriodicCloudSyncStudySecs = 0L
         lastTimestamp = now
         lastElapsedSecs = android.os.SystemClock.elapsedRealtime() / 1000L
         activeSessionDateStr = newDateStr
@@ -1760,11 +1775,20 @@ class TimerService : Service() {
                 }.getOrNull() ?: (System.currentTimeMillis() - 1000L)
                 TimelineLogger.recordRaw(this, "IDLE", timestamp = prevDayEndMs)
             }
-            if (currentTimerState != TimerState.STUDYING && currentTimerState != TimerState.BREAK) {
+            if (currentTimerState == TimerState.PAUSED) {
                 accumulatedStudy = 0L
                 currentBreakSeconds = 0L
                 lastTimestamp = 0L
                 lastLeaderboardSyncStudySecs = 0L
+                lastPeriodicCloudSyncStudySecs = 0L
+                continuousStudySecs = 0L
+                isPendingActivityConfirmation = false
+            } else if (currentTimerState != TimerState.STUDYING && currentTimerState != TimerState.BREAK) {
+                accumulatedStudy = 0L
+                currentBreakSeconds = 0L
+                lastTimestamp = 0L
+                lastLeaderboardSyncStudySecs = 0L
+                lastPeriodicCloudSyncStudySecs = 0L
                 currentTimerState = TimerState.IDLE
                 continuousStudySecs = 0L
                 isPendingActivityConfirmation = false

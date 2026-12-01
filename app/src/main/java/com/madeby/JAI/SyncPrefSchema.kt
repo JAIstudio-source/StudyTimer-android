@@ -24,4 +24,8 @@ object SyncPrefSchema {
     val STRING_SET_PREF_KEYS = setOf(
         "app_blocker_blocked_packages", "streak_frozen_dates", "hidden_subjects_set"
     )
+
+    val FLOAT_PREF_KEYS = setOf(
+        "wallpaper_dim_alpha", "sound_ambient_volume"
+    )
 }

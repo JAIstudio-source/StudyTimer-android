@@ -118,11 +118,12 @@ object CloudSyncManager {
         val userId = AuthManager.getUserId(context)
         if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isNullOrBlank()) return@withContext null
 
+        var conn: HttpURLConnection? = null
         try {
             var authToken = resolveAuthToken(context, anonKey)
             val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
             val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedUserId&order=updated_at.desc&limit=1&select=updated_at,last_modified_timestamp")
-            var conn = url.openConnection() as HttpURLConnection
+            conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("apikey", anonKey)
             conn.setRequestProperty("Authorization", "Bearer $authToken")
@@ -132,6 +133,7 @@ object CloudSyncManager {
 
             var code = conn.responseCode
             if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
                 authToken = anonKey
                 conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
@@ -153,6 +155,8 @@ object CloudSyncManager {
             maxOf(if (lastMod > 0L) lastMod else updatedAt, updatedAt)
         } catch (_: Exception) {
             null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -241,23 +245,25 @@ object CloudSyncManager {
     }
 
     suspend fun syncWithConflictCheck(context: Context): SyncCheckResult = withContext(Dispatchers.IO) {
-        val userId = AuthManager.getUserId(context)
-        if (userId.isNullOrBlank()) return@withContext SyncCheckResult.NotLoggedIn
+        syncMutex.withLock {
+            val userId = AuthManager.getUserId(context)
+            if (userId.isNullOrBlank()) return@withContext SyncCheckResult.NotLoggedIn
 
-        val localTs = BackupManager(context).getLastModifiedTimestamp()
-        val (remoteMeta, rawRecord) = fetchRemoteMetadata(context)
+            val localTs = BackupManager(context).getLastModifiedTimestamp()
+            val (remoteMeta, rawRecord) = fetchRemoteMetadata(context)
 
-        if (remoteMeta != null && rawRecord != null) {
-            val cloudTs = maxOf(remoteMeta.lastModifiedTimestamp, remoteMeta.updatedAt)
-            // If cloud is newer beyond clock skew tolerance (60s), raise a conflict
-            if (cloudTs > localTs + CLOUD_CONFLICT_SKEW_TOLERANCE_MS) {
-                Log.w("CloudSyncManager", "Cloud timestamp ($cloudTs) is newer than local ($localTs) by >${CLOUD_CONFLICT_SKEW_TOLERANCE_MS}ms. Conflict detected.")
-                return@withContext SyncCheckResult.Conflict(localTs, cloudTs, rawRecord)
+            if (remoteMeta != null && rawRecord != null) {
+                val cloudTs = maxOf(remoteMeta.lastModifiedTimestamp, remoteMeta.updatedAt)
+                // If cloud is newer beyond clock skew tolerance (60s), raise a conflict
+                if (cloudTs > localTs + CLOUD_CONFLICT_SKEW_TOLERANCE_MS) {
+                    Log.w("CloudSyncManager", "Cloud timestamp ($cloudTs) is newer than local ($localTs) by >${CLOUD_CONFLICT_SKEW_TOLERANCE_MS}ms. Conflict detected.")
+                    return@withContext SyncCheckResult.Conflict(localTs, cloudTs, rawRecord)
+                }
             }
-        }
 
-        val success = syncDataToCloud(context, force = true)
-        if (success) SyncCheckResult.Success else SyncCheckResult.Error("Sync failed")
+            val success = syncDataToCloudDetailedUnlocked(context, force = true).isSuccess
+            if (success) SyncCheckResult.Success else SyncCheckResult.Error("Sync failed")
+        }
     }
 
     data class SyncResult(
@@ -501,8 +507,11 @@ object CloudSyncManager {
                     if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() }
                     else conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
                 } catch (_: Exception) { "" }
+                if (patchResponseBody.isNotBlank()) responseBody = patchResponseBody
                 Log.d("CloudSyncManager", "Cloud sync PATCH fallback response code: $code, response: $patchResponseBody")
             }
+
+            conn.disconnect()
 
             val success = code in 200..299
             if (success) {
@@ -540,19 +549,23 @@ object CloudSyncManager {
 
                         val lbUrl = URL("$supabaseUrl/rest/v1/daily_leaderboard?on_conflict=user_id,study_date")
                         val lbConn = lbUrl.openConnection() as HttpURLConnection
-                        lbConn.requestMethod = "POST"
-                        lbConn.setRequestProperty("apikey", anonKey)
-                        lbConn.setRequestProperty("Authorization", "Bearer $anonKey")
-                        lbConn.setRequestProperty("Content-Type", "application/json")
-                        lbConn.setRequestProperty("Prefer", "resolution=merge-duplicates")
-                        lbConn.connectTimeout = 8000
-                        lbConn.readTimeout = 8000
-                        lbConn.doOutput = true
-                        lbConn.outputStream.use { os ->
-                            os.write(lbPayload.toString().toByteArray(Charsets.UTF_8))
+                        try {
+                            lbConn.requestMethod = "POST"
+                            lbConn.setRequestProperty("apikey", anonKey)
+                            lbConn.setRequestProperty("Authorization", "Bearer $anonKey")
+                            lbConn.setRequestProperty("Content-Type", "application/json")
+                            lbConn.setRequestProperty("Prefer", "resolution=merge-duplicates")
+                            lbConn.connectTimeout = 8000
+                            lbConn.readTimeout = 8000
+                            lbConn.doOutput = true
+                            lbConn.outputStream.use { os ->
+                                os.write(lbPayload.toString().toByteArray(Charsets.UTF_8))
+                            }
+                            val lbCode = lbConn.responseCode
+                            Log.d("CloudSyncManager", "Leaderboard auto-update HTTP status: $lbCode for user $userId ($effectiveSecs seconds)")
+                        } finally {
+                            lbConn.disconnect()
                         }
-                        val lbCode = lbConn.responseCode
-                        Log.d("CloudSyncManager", "Leaderboard auto-update HTTP status: $lbCode for user $userId ($effectiveSecs seconds)")
                     } catch (lbEx: Exception) {
                         Log.w("CloudSyncManager", "Leaderboard auto-update non-fatal exception", lbEx)
                     }
@@ -611,9 +624,11 @@ object CloudSyncManager {
                 val keys = cloudPrefs.keys()
                 val intPrefKeys = SyncPrefSchema.INT_PREF_KEYS
                 val stringPrefKeys = SyncPrefSchema.STRING_PREF_KEYS
+                val floatPrefKeys = SyncPrefSchema.FLOAT_PREF_KEYS
                 val timelineEntries = TimelineLogger.load(context)
                 val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
                 val timelineDates = timelineEntries.map { sdf.format(Date(it.timestamp)) }.toSet()
+                var pendingCloudGoal: Long? = null
 
                 while (keys.hasNext()) {
                     val k = keys.next()
@@ -635,7 +650,11 @@ object CloudSyncManager {
                         } else {
                             emptyList<BlockInfo>() to emptyList<BlockInfo>()
                         }
-                        val hasClosedBlock = sessions.any { !it.running } || breaks.any { !it.running }
+                        val hasClosedBlock = if (isFocus) {
+                            sessions.any { !it.running }
+                        } else {
+                            breaks.any { !it.running }
+                        }
 
                         if (hasClosedBlock) {
                             val derivedVal = if (isFocus) {
@@ -715,7 +734,7 @@ object CloudSyncManager {
                         val localGoal = sharedPrefs.safeLong("daily_goal_secs", 0L)
                         val cloudGoal = cloudPrefs.optLong("daily_goal_secs", 0L)
                         if (cloudGoal > 0L && (localGoal <= 0L || cloudGoal > localGoal)) {
-                            GoalHistoryManager.setDailyGoal(context, cloudGoal)
+                            pendingCloudGoal = cloudGoal
                         }
                     } else if (!sharedPrefs.contains(k)) {
                         val v = cloudPrefs.get(k)
@@ -725,7 +744,7 @@ object CloudSyncManager {
                                 val existing = sharedPrefs.all[k]
                                 if (existing is Int || k in intPrefKeys || k.startsWith("submissions_count_")) {
                                     editor.putInt(k, v.toInt())
-                                } else if (existing is Float) {
+                                } else if (existing is Float || k in floatPrefKeys || v is Double || v is Float) {
                                     editor.putFloat(k, v.toFloat())
                                 } else if (existing is Long) {
                                     editor.putLong(k, v.toLong())
@@ -742,6 +761,9 @@ object CloudSyncManager {
                     }
                 }
                 editor.apply()
+                if (pendingCloudGoal != null) {
+                    GoalHistoryManager.setDailyGoal(context, pendingCloudGoal)
+                }
 
                 // Synchronize custom Display Name and Profile from cloud
                 try {
@@ -1122,6 +1144,12 @@ object CloudSyncManager {
 
                 // Parse cloud JSON before clearing local preferences so malformed data never wipes local state
                 val prefsObj = if (prefsStr.isNotEmpty()) JSONObject(prefsStr) else null
+                val subjectTagsStr = if (record.has("subject_tags_data") && record.optString("subject_tags_data").isNotEmpty()) {
+                    record.optString("subject_tags_data")
+                } else if (prefsObj != null) {
+                    prefsObj.optString("__subject_tags_data__", "")
+                } else ""
+                val subjectTagsObj = if (subjectTagsStr.isNotEmpty()) JSONObject(subjectTagsStr) else null
 
                 if (finalUserName.isNotBlank() && finalUserName != "null") {
                     AuthManager.updateUserName(context, finalUserName.trim().take(50))
@@ -1143,6 +1171,7 @@ object CloudSyncManager {
                     val keys = prefsObj.keys()
                     val intPrefKeys = SyncPrefSchema.INT_PREF_KEYS
                     val stringPrefKeys = SyncPrefSchema.STRING_PREF_KEYS
+                    val floatPrefKeys = SyncPrefSchema.FLOAT_PREF_KEYS
                     while (keys.hasNext()) {
                         val k = keys.next()
                         when (k) {
@@ -1159,7 +1188,7 @@ object CloudSyncManager {
                                         val existing = sharedPrefs.all[k]
                                         if (existing is Int || k in intPrefKeys || k.startsWith("submissions_count_")) {
                                             editor.putInt(k, v.toInt())
-                                        } else if (existing is Float) {
+                                        } else if (existing is Float || k in floatPrefKeys || v is Double || v is Float) {
                                             editor.putFloat(k, v.toFloat())
                                         } else if (existing is Long) {
                                             editor.putLong(k, v.toLong())
@@ -1242,19 +1271,10 @@ object CloudSyncManager {
                     }
                 }
 
-                val subjectTagsStr = if (record.has("subject_tags_data") && record.optString("subject_tags_data").isNotEmpty()) {
-                    record.optString("subject_tags_data")
-                } else if (prefsStr.isNotEmpty()) {
-                    try {
-                        val pObj = JSONObject(prefsStr)
-                        pObj.optString("__subject_tags_data__", "")
-                    } catch (_: Exception) { "" }
-                } else ""
-
-                if (subjectTagsStr.isNotEmpty()) {
+                if (subjectTagsObj != null) {
                     val subEditor = subPrefs.edit()
                     subEditor.clear()
-                    val subObj = JSONObject(subjectTagsStr)
+                    val subObj = subjectTagsObj
                     val subKeys = subObj.keys()
                     while (subKeys.hasNext()) {
                         val k = subKeys.next()

@@ -274,7 +274,8 @@ class StatsEngine(private val context: Context) {
             set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
         val startMs = startCal.timeInMillis
-        val endMs = startMs + 24L * 3600_000L
+        startCal.add(Calendar.DAY_OF_YEAR, 1)
+        val endMs = startCal.timeInMillis
 
         val sessions = ArrayList<BlockInfo>()
         val breaks = ArrayList<BlockInfo>()
@@ -668,7 +669,17 @@ class StatsEngine(private val context: Context) {
             // If the session was an authentic timer session and is being trimmed or adjusted within real bounds, preserve STUDYING
             if (!block.manual && newSecs <= block.secs) "STUDYING" else if (block.manual) "MANUAL_FOCUS" else "STUDYING"
         }
-        TimelineLogger.replaceBlock(context, block.startMs, block.endMs, newStartMs, newEndMs, startState)
+        TimelineLogger.replaceBlock(
+            context,
+            block.startMs,
+            block.endMs,
+            newStartMs,
+            newEndMs,
+            startState,
+            subId = block.subjectId,
+            subName = block.subjectName,
+            subColor = block.subjectColor
+        )
 
         if (!isBreak) {
             val oldSecs = block.secs
@@ -731,7 +742,7 @@ internal fun parseDayBlocks(entries: List<TimelineEntry>): ParsedDay {
             cal.set(Calendar.MILLISECOND, 999)
             val dayEndMs = cal.timeInMillis
 
-            val curEnd = if (endMs <= dayEndMs + 1000L) endMs else dayEndMs
+            val curEnd = if (endMs <= dayEndMs + 1L) endMs else dayEndMs
             val secs = ((curEnd - curStart) / 1000L).coerceAtLeast(1L)
             list.add(
                 BlockInfo(

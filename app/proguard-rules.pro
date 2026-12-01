@@ -6,6 +6,7 @@
 -keep class com.madeby.JAI.DataModels { *; }
 -keep class com.madeby.JAI.StatsModels { *; }
 -keep class com.madeby.JAI.UpdateInfo { *; }
+-keep class com.madeby.JAI.BroadcastMessage { *; }
 -keep class com.madeby.JAI.CloudSyncManager$CloudRecordMetadata { *; }
 -keep class com.madeby.JAI.CloudSyncManager$SyncCheckResult { *; }
 -keep class com.madeby.JAI.CloudSyncManager$SyncCheckResult$* { *; }
@@ -39,13 +40,19 @@
 # Keep PrefsSafe extension functions (called from multiple files)
 -keep class com.madeby.JAI.PrefsSafeKt { *; }
 
-# Keep Activities, Services, and Receivers referenced in AndroidManifest
+# Keep Application, Activities, Services, and Receivers referenced in AndroidManifest
+-keep class com.madeby.JAI.StudyTimerApp { *; }
 -keep class com.madeby.JAI.MainActivity { *; }
 -keep class com.madeby.JAI.LoginActivity { *; }
 -keep class com.madeby.JAI.SplashActivity { *; }
+-keep class com.madeby.JAI.BlockerOverlayActivity { *; }
 -keep class com.madeby.JAI.TimerService { *; }
 -keep class com.madeby.JAI.GoalReminderReceiver { *; }
+-keep class com.madeby.JAI.LectureScheduleReceiver { *; }
+-keep class com.madeby.JAI.FestivalReceiver { *; }
 -keep class com.madeby.JAI.StudyWidgetProvider { *; }
+-keep class com.madeby.JAI.MatrixGoalWidgetProvider { *; }
+-keep class com.madeby.JAI.TasksWidgetProvider { *; }
 
 # ── Google Play Services & Auth ─────────────────────────────
 -keep class com.google.android.gms.auth.api.signin.** { *; }
@@ -67,5 +74,6 @@
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
+    public static int i(...);
 }
 

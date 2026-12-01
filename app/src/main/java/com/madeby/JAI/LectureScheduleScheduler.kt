@@ -40,14 +40,13 @@ fun loadLectureSchedulesFromJson(jsonStr: String): List<LectureScheduleItem> {
 object LectureScheduleScheduler {
 
     private const val REQUEST_CODE = 4001
+    private const val REQUEST_CODE_PRE_REMIND = 4002
+    const val PRE_REMIND_MINUTES = 5
 
     /**
-     * Schedules an AlarmManager alarm for the earliest upcoming enabled lecture.
-     *
-     * **Design note**: Uses a wake-up alarm chain. Rather than scheduling N separate alarms,
-     * this registers a single alarm for the earliest trigger. When fired, [LectureScheduleReceiver]
-     * processes matching items and re-calls [scheduleAll] to arm the next event in sequence,
-     * while the active timer service maintains per-second real-time verification.
+     * Schedules AlarmManager alarms for the earliest upcoming enabled lecture:
+     * 1. A pre-class reminder [PRE_REMIND_MINUTES] minutes before start.
+     * 2. The exact class start alarm.
      */
     fun scheduleAll(context: Context) {
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
@@ -64,14 +63,15 @@ object LectureScheduleScheduler {
         NotificationHelper.createAllNotificationChannels(context)
 
         val nowMs = System.currentTimeMillis()
-        var earliestMs: Long? = null
+        var earliestStartMs: Long? = null
+        var earliestPreMs: Long? = null
 
         for (item in items) {
             val startMins = parseTimeToMinutes(item.startTime) ?: continue
             val h = startMins / 60
             val m = startMins % 60
 
-            val cal = Calendar.getInstance().apply {
+            val startCal = Calendar.getInstance().apply {
                 set(Calendar.HOUR_OF_DAY, h)
                 set(Calendar.MINUTE, m)
                 set(Calendar.SECOND, 0)
@@ -80,21 +80,48 @@ object LectureScheduleScheduler {
                     add(Calendar.DAY_OF_YEAR, 1)
                 }
             }
+            val startTrigger = startCal.timeInMillis
+            if (earliestStartMs == null || startTrigger < earliestStartMs) {
+                earliestStartMs = startTrigger
+            }
 
-            val triggerTime = cal.timeInMillis
-            if (earliestMs == null || triggerTime < earliestMs) {
-                earliestMs = triggerTime
+            val preCal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, h)
+                set(Calendar.MINUTE, m)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                add(Calendar.MINUTE, -PRE_REMIND_MINUTES)
+                if (timeInMillis <= nowMs) {
+                    add(Calendar.DAY_OF_YEAR, 1)
+                }
+            }
+            val preTrigger = preCal.timeInMillis
+            if (earliestPreMs == null || preTrigger < earliestPreMs) {
+                earliestPreMs = preTrigger
             }
         }
 
-        val targetMs = earliestMs ?: return
+        earliestStartMs?.let {
+            scheduleAlarm(context, alarmManager, REQUEST_CODE, LectureScheduleReceiver.ACTION_LECTURE_START, it)
+        }
+        earliestPreMs?.let {
+            scheduleAlarm(context, alarmManager, REQUEST_CODE_PRE_REMIND, LectureScheduleReceiver.ACTION_LECTURE_PRE_REMIND, it)
+        }
+    }
 
+    private fun scheduleAlarm(
+        context: Context,
+        alarmManager: AlarmManager,
+        requestCode: Int,
+        action: String,
+        targetMs: Long
+    ) {
         val intent = Intent(context, LectureScheduleReceiver::class.java).apply {
-            action = LectureScheduleReceiver.ACTION_LECTURE_START
+            this.action = action
         }
         val pending = PendingIntent.getBroadcast(
             context,
-            REQUEST_CODE,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -124,15 +151,21 @@ object LectureScheduleScheduler {
 
     fun cancelAll(context: Context) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val intent = Intent(context, LectureScheduleReceiver::class.java).apply {
-            action = LectureScheduleReceiver.ACTION_LECTURE_START
-        }
-        val pending = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val targets = listOf(
+            REQUEST_CODE to LectureScheduleReceiver.ACTION_LECTURE_START,
+            REQUEST_CODE_PRE_REMIND to LectureScheduleReceiver.ACTION_LECTURE_PRE_REMIND
         )
-        alarmManager.cancel(pending)
+        for ((code, action) in targets) {
+            val intent = Intent(context, LectureScheduleReceiver::class.java).apply {
+                this.action = action
+            }
+            val pending = PendingIntent.getBroadcast(
+                context,
+                code,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.cancel(pending)
+        }
     }
 }

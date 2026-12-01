@@ -297,8 +297,10 @@ object LeaderboardManager {
         val cleanId = userId.trim()
         if (cleanId.isBlank()) return@withContext null
 
+        val now = System.currentTimeMillis()
         val cached = userProfileCache[cleanId]
-        if (cached != null && (cached.bio.isNotBlank() || cached.targetExam.isNotBlank())) {
+        val cachedAt = userProfileCacheTimestamps[cleanId] ?: 0L
+        if (cached != null && (now - cachedAt) < PROFILE_CACHE_TTL_MS && (cached.bio.isNotBlank() || cached.targetExam.isNotBlank())) {
             return@withContext cached
         }
 
@@ -306,10 +308,11 @@ object LeaderboardManager {
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank()) return@withContext cached
 
+        var conn: HttpURLConnection? = null
         try {
             val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
             val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedId&select=user_id,prefs_data,pending_profile_json")
-            val conn = url.openConnection() as HttpURLConnection
+            conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("apikey", anonKey)
             conn.setRequestProperty("Authorization", "Bearer $anonKey")
@@ -325,15 +328,18 @@ object LeaderboardManager {
                         val row = arr.getJSONObject(0)
                         val prefsData = row.optString("prefs_data", "")
                         val pendingJson = row.optString("pending_profile_json", "")
-                        val (bio, exam) = parseProfileData(prefsData, pendingJson)
-                        val result = PublicUserProfile(cleanId, bio, exam)
+                        val (bio, exam, streakDays) = parseProfileData(prefsData, pendingJson)
+                        val result = PublicUserProfile(cleanId, bio, exam, streakDays)
                         userProfileCache[cleanId] = result
+                        userProfileCacheTimestamps[cleanId] = now
                         return@withContext result
                     }
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Error fetching user profile for $cleanId", e)
+        } finally {
+            conn?.disconnect()
         }
         return@withContext cached
     }
@@ -547,82 +553,17 @@ object LeaderboardManager {
             return@withContext false // Gated: Leaderboard participation disabled
         }
 
-        val shareLive = isLiveStatusSharingEnabled(context)
-        val effectiveIsStudying = if (shareLive) isStudying else false
-        val effectiveSubject = (if (shareLive) subject else "").trim().take(40)
-        val effectiveColor = (if (shareLive) color else "#3b82f6").trim().take(10)
-
-        val supabaseUrl = BuildConfig.SUPABASE_URL
-        val anonKey = BuildConfig.SUPABASE_ANON_KEY
-        val userId = AuthManager.getUserId(context)
-        val userName = ProfileManager.getEffectiveDisplayName(context).trim().take(30)
-        val avatarUrl = ProfileManager.getPublicAvatarUrl(context).take(250)
         val targetDateStr = studyDate ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
-        if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isNullOrBlank()) {
-            return@withContext false
-        }
-
-        val clampedSeconds = incrementalSeconds.coerceIn(0, 14400) // Max 4 hours in a single increment
-
-        try {
-            val url = URL("$supabaseUrl/rest/v1/rpc/sync_study_progress_leaderboard")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 7000
-            conn.readTimeout = 7000
-            conn.doOutput = true
-
-            val curStreak = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).safeInt("current_streak", 0)
-            val body = JSONObject().apply {
-                put("p_user_id", userId)
-                put("p_user_name", userName)
-                put("p_avatar_url", avatarUrl)
-                put("p_incremental_seconds", clampedSeconds)
-                put("p_is_studying", effectiveIsStudying)
-                put("p_current_subject", effectiveSubject)
-                put("p_subject_color", effectiveColor)
-                put("p_study_date", targetDateStr)
-                put("p_streak_days", curStreak)
-                put("p_streak", curStreak)
-            }
-
-            conn.outputStream.use { os ->
-                os.write(body.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            val code = conn.responseCode
-            if (code in 200..299) {
-                true
-            } else if (code == 404 || code == 400) {
-                // If the custom RPC function is missing on Supabase, fallback directly to daily_leaderboard table upsert!
-                // Preserve any admin-matched total on Supabase before computing verified total.
-                val remoteTotal = fetchRemoteDailyTotalSeconds(context, userId, targetDateStr)
-                if (remoteTotal != null) {
-                    val localOnlyNow = getLocalOnlyTimerFocusSecondsForDate(context, targetDateStr)
-                    val preChunkLocal = (localOnlyNow - clampedSeconds.toLong()).coerceAtLeast(0L)
-                    reconcileRemoteAdminBonus(context, targetDateStr, remoteTotal, preChunkLocal)
-                }
-                val verifiedSecs = getRealTimerFocusSecondsForDate(context, targetDateStr).toInt()
-                overrideLeaderboardDailyTotal(
-                    context,
-                    totalSeconds = verifiedSecs,
-                    isStudying = effectiveIsStudying,
-                    subject = effectiveSubject,
-                    color = effectiveColor,
-                    forceOverride = false
-                )
-            } else {
-                Log.w(TAG, "syncStudyProgress failed with code $code")
-                false
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "syncStudyProgress non-fatal error", e)
-            false
-        }
+        val verifiedSecs = getRealTimerFocusSecondsForDate(context, targetDateStr).toInt()
+        overrideLeaderboardDailyTotal(
+            context,
+            totalSeconds = verifiedSecs,
+            isStudying = isStudying,
+            subject = subject,
+            color = color,
+            forceOverride = true,
+            studyDate = targetDateStr
+        )
     }
 
     suspend fun recordStudySession(
@@ -703,7 +644,8 @@ object LeaderboardManager {
         isStudying: Boolean = false,
         subject: String = "",
         color: String = "#3b82f6",
-        forceOverride: Boolean = false
+        forceOverride: Boolean = false,
+        studyDate: String? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (!AuthManager.isLoggedIn(context)) {
             return@withContext false
@@ -722,23 +664,13 @@ object LeaderboardManager {
         val userId = AuthManager.getUserId(context)
         val userName = ProfileManager.getEffectiveDisplayName(context).trim().take(30)
         val avatarUrl = ProfileManager.getPublicAvatarUrl(context).take(250)
-        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val targetDateStr = studyDate ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
         if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isNullOrBlank()) {
             return@withContext false
         }
 
-        val effectiveTotalSeconds = if (!forceOverride) {
-            val remoteTotal = fetchRemoteDailyTotalSeconds(context, userId, todayStr)
-            if (remoteTotal != null && remoteTotal > totalSeconds) {
-                reconcileRemoteAdminBonus(context, todayStr, remoteTotal)
-                remoteTotal
-            } else {
-                totalSeconds
-            }
-        } else {
-            totalSeconds
-        }
+        val effectiveTotalSeconds = totalSeconds
 
         try {
             val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?on_conflict=user_id,study_date")
@@ -761,7 +693,7 @@ object LeaderboardManager {
                 put("user_id", userId)
                 put("user_name", userName)
                 put("avatar_url", avatarUrl)
-                put("study_date", todayStr)
+                put("study_date", targetDateStr)
                 put("total_seconds", effectiveTotalSeconds.coerceIn(0, MAX_DAILY_LEADERBOARD_SECONDS))
                 put("is_studying", effectiveIsStudying)
                 put("current_subject", effectiveSubject)
@@ -967,7 +899,8 @@ object LeaderboardManager {
             set(Calendar.MILLISECOND, 0)
         }
         val dayStartMs = startCal.timeInMillis
-        val dayEndMs = dayStartMs + 24L * 3600_000L - 1000L
+        startCal.add(Calendar.DAY_OF_YEAR, 1)
+        val dayEndMs = startCal.timeInMillis - 1L
 
         val entries = TimelineLogger.load(context)
         val parsedAll = parseDayBlocks(entries)
@@ -980,7 +913,8 @@ object LeaderboardManager {
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val timerState = prefs.getString("timerState", "IDLE") ?: "IDLE"
         val inFlightStudy = if (isToday && timerState == "STUDYING" && parsedAll.openFocusStart != null && !parsedAll.openFocusManual) {
-            val gapMs = (System.currentTimeMillis() - parsedAll.openFocusStart).coerceAtLeast(0L)
+            val effectiveStart = maxOf(parsedAll.openFocusStart, dayStartMs)
+            val gapMs = (System.currentTimeMillis() - effectiveStart).coerceAtLeast(0L)
             minOf(gapMs, 14400_000L) / 1000L
         } else {
             0L
@@ -996,9 +930,7 @@ object LeaderboardManager {
      * Developer-authorized and admin-matched leaderboard additions are included.
      */
     fun getRealTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
-        val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        val adminBonus = prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L)
-        return (getLocalOnlyTimerFocusSecondsForDate(context, dateStr) + adminBonus).coerceAtLeast(0L)
+        return getLocalOnlyTimerFocusSecondsForDate(context, dateStr).coerceAtLeast(0L)
     }
 
     @Volatile private var lastSyncedOfflineDate: String = ""

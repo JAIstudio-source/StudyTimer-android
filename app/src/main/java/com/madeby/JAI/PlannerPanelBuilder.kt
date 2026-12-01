@@ -4328,6 +4328,7 @@ class PlannerPanelBuilder(private val host: MainActivity) {
 
                 // Handle on Main Thread
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (host.isFinishing || host.isDestroyed || !dialog.isShowing) return@withContext
                     if (isSuccess) {
                         feedbackPrefs.edit()
                             .putLong("last_feedback_submission_epoch", System.currentTimeMillis())

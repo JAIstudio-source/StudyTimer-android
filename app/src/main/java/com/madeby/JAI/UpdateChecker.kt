@@ -169,8 +169,9 @@ object UpdateChecker {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank()) return null
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = URL("$supabaseUrl/rest/v1/app_broadcasts?is_active=eq.true&order=created_at.desc&limit=1").openConnection() as HttpURLConnection
+            conn = URL("$supabaseUrl/rest/v1/app_broadcasts?is_active=eq.true&order=created_at.desc&limit=1").openConnection() as HttpURLConnection
             conn.connectTimeout = 5000
             conn.readTimeout = 5000
             conn.requestMethod = "GET"
@@ -184,19 +185,22 @@ object UpdateChecker {
             val obj = array.getJSONObject(0)
             val msg = obj.optString("message", "")
             if (msg.isBlank()) return null
+            val rawActionUrl = obj.optString("action_url", obj.optString("actionUrl", "")).ifBlank { null }
             BroadcastMessage(
                 id = obj.optString("id", "sb_notice"),
                 title = obj.optString("title", "Announcement"),
                 message = msg,
                 type = obj.optString("type", "info"),
                 canDismiss = obj.optBoolean("can_dismiss", obj.optBoolean("canDismiss", true)),
-                actionUrl = obj.optString("action_url", obj.optString("actionUrl", "")).ifBlank { null },
+                actionUrl = rawActionUrl?.takeIf { isTrustedExternalUrl(it) },
                 actionText = obj.optString("action_text", obj.optString("actionText", "")).ifBlank { null },
                 minVersionCode = obj.optInt("min_version_code", obj.optInt("minVersionCode", 0)),
                 maxVersionCode = obj.optInt("max_version_code", obj.optInt("maxVersionCode", Int.MAX_VALUE))
             )
         } catch (_: Exception) {
             null
+        } finally {
+            conn?.disconnect()
         }
     }
 }

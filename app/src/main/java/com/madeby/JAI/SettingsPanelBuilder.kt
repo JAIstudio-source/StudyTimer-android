@@ -1745,6 +1745,8 @@ class SettingsPanelBuilder(private val host: MainActivity) {
                                             avatarUrl = currentProfile.avatarUrl
                                         )
 
+                                        if (host.isFinishing || host.isDestroyed) return@launch
+
                                         parentSaveBtn.isEnabled = true
                                         parentSaveBtn.text = "Save Changes"
 
@@ -2413,6 +2415,12 @@ class SettingsPanelBuilder(private val host: MainActivity) {
                                 }
                                 true
                             }
+                            btn.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                                override fun onViewAttachedToWindow(v: View) {}
+                                override fun onViewDetachedFromWindow(v: View) {
+                                    repeatHandler.removeCallbacks(repeatRunnable)
+                                }
+                            })
 
                             return btn
                         }
@@ -2829,6 +2837,13 @@ class SettingsPanelBuilder(private val host: MainActivity) {
                         }
                         true
                     }
+
+                    btn.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {}
+                        override fun onViewDetachedFromWindow(v: View) {
+                            repeatHandler.removeCallbacks(repeatRunnable)
+                        }
+                    })
 
                     return btn
                 }

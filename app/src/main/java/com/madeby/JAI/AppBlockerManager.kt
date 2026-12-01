@@ -276,7 +276,9 @@ object AppBlockerManager {
         if (packageName.startsWith("com.google.android.packageinstaller") || packageName.startsWith("com.android.packageinstaller")) return true
         if (packageName.startsWith("com.google.android.permissioncontroller") || packageName.startsWith("com.android.permissioncontroller")) return true
         if (packageName.startsWith("com.google.android.gms")) return true
-        if (packageName.contains("dialer") || packageName.contains("incallui")) return true
+        if (packageName == "com.android.dialer" || packageName == "com.google.android.dialer" ||
+            packageName == "com.samsung.android.dialer" || packageName == "com.android.incallui" ||
+            packageName == "com.samsung.android.incallui" || packageName == "com.android.server.telecom") return true
 
         val now = System.currentTimeMillis()
         if (now - cachedEssentialPackagesTs > 60_000L || cachedEssentialPackages.isEmpty()) {
@@ -382,6 +384,7 @@ object AppBlockerManager {
         }
     }
 
+    private val foregroundCheckLock = Any()
     private val reusableUsageEvent = android.app.usage.UsageEvents.Event()
     private val reusableTracker = HashMap<String, PkgLifecycle>(32)
     private val lifecyclePool = ArrayList<PkgLifecycle>(32)
@@ -462,14 +465,14 @@ object AppBlockerManager {
         return false
     }
 
-    private fun getForegroundPackage(context: Context): String? {
+    private fun getForegroundPackage(context: Context): String? = synchronized(foregroundCheckLock) {
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager
-            ?: return null
+            ?: return@synchronized null
 
         val now = System.currentTimeMillis()
         // 10-second lookback window ensures lifecycle events are captured across all OEMs and clock skews
         val startTime = now - 10000L
-        val events = usageStatsManager.queryEvents(startTime, now) ?: return null
+        val events = usageStatsManager.queryEvents(startTime, now) ?: return@synchronized null
 
         reusableTracker.clear()
 
@@ -521,7 +524,7 @@ object AppBlockerManager {
             lifecyclePool.add(lifecycle)
         }
 
-        return activeTopPkg ?: fallbackTopPkg
+        activeTopPkg ?: fallbackTopPkg
     }
 
     private fun launchBlockerOverlay(context: Context, blockedPackage: String) {

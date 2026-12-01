@@ -162,6 +162,22 @@ object TimelineLogger {
         }
     }
 
+    private fun dayBoundsMs(dateStr: String): Pair<Long, Long> {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
+        val cal = java.util.Calendar.getInstance().apply {
+            time = parsed
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val dayStartMs = cal.timeInMillis
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        val dayEndMs = cal.timeInMillis - 1L
+        return dayStartMs to dayEndMs
+    }
+
     fun appendBlockForDay(
         context: Context,
         dateStr: String,
@@ -173,16 +189,7 @@ object TimelineLogger {
     ): Pair<Long, Long> {
         if (durationSecs <= 0) return 0L to 0L
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
-        val startCal = java.util.Calendar.getInstance().apply {
-            time = parsed
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        val dayStartMs = startCal.timeInMillis
-        val dayEndMs = dayStartMs + 24L * 3600_000L - 1000L
+        val (dayStartMs, dayEndMs) = dayBoundsMs(dateStr)
         val durationMs = durationSecs * 1000L
 
         synchronized(this) {
@@ -197,24 +204,17 @@ object TimelineLogger {
             } else {
                 if (isToday) {
                     val defaultStart = nowMs - durationMs
-                    defaultStart.coerceIn(dayStartMs, dayEndMs - durationMs)
+                    defaultStart.coerceIn(dayStartMs, (dayEndMs - durationMs).coerceAtLeast(dayStartMs))
                 } else {
                     dayStartMs + 9L * 3600_000L
                 }
             }
 
-            if (maxTs != null && candidateStart <= maxTs) {
-                candidateStart = maxTs + 1000L
-            }
-
             if (candidateStart + durationMs > dayEndMs) {
                 candidateStart = (dayEndMs - durationMs).coerceAtLeast(dayStartMs)
-                if (maxTs != null && candidateStart <= maxTs) {
-                    candidateStart = maxTs + 1000L
-                }
             }
 
-            val candidateEnd = candidateStart + durationMs
+            val candidateEnd = minOf(candidateStart + durationMs, dayEndMs)
             addBlock(context, candidateStart, candidateEnd, state, subId = subId, subName = subName, subColor = subColor)
             return candidateStart to candidateEnd
         }
@@ -246,17 +246,7 @@ object TimelineLogger {
         targetSubId: String? = null
     ) {
         if (deductSecs <= 0L) return
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
-        val startCal = java.util.Calendar.getInstance().apply {
-            time = parsed
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        val dayStartMs = startCal.timeInMillis
-        val dayEndMs = dayStartMs + 24L * 3600_000L - 1000L
+        val (dayStartMs, dayEndMs) = dayBoundsMs(dateStr)
 
         synchronized(this) {
             val allEntries = load(context).toMutableList()
@@ -276,15 +266,16 @@ object TimelineLogger {
             }
 
             if (dayBlocks.isEmpty()) {
-                val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-                val key = if (isBreak) "${dateStr}_break_total" else "${dateStr}_focus_total"
-                val currentStored = prefs.getLong(key, 0L)
-                val remaining = (currentStored - deductSecs).coerceAtLeast(0L)
-                if (remaining > 0L) {
-                    val state = if (isBreak) "MANUAL_BREAK" else "MANUAL_FOCUS"
-                    appendBlockForDay(context, dateStr, remaining, state, subId = targetSubId)
-                }
-                if (!isBreak && adjustSubjects && targetSubId != null) {
+                if (targetSubId == null) {
+                    val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+                    val key = if (isBreak) "${dateStr}_break_total" else "${dateStr}_focus_total"
+                    val currentStored = prefs.getLong(key, 0L)
+                    val remaining = (currentStored - deductSecs).coerceAtLeast(0L)
+                    if (remaining > 0L) {
+                        val state = if (isBreak) "MANUAL_BREAK" else "MANUAL_FOCUS"
+                        appendBlockForDay(context, dateStr, remaining, state)
+                    }
+                } else if (!isBreak && adjustSubjects) {
                     SubjectTagManager.adjustSubjectStudyTime(context, targetSubId, -deductSecs, dateStr)
                 }
                 return
@@ -346,17 +337,7 @@ object TimelineLogger {
      * to eliminate any drift or discrepancy.
      */
     fun reconcileSubjectDurationsFromTimeline(context: Context, dateStr: String) {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
-        val startCal = java.util.Calendar.getInstance().apply {
-            time = parsed
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        val dayStartMs = startCal.timeInMillis
-        val dayEndMs = dayStartMs + 24L * 3600_000L - 1000L
+        val (dayStartMs, dayEndMs) = dayBoundsMs(dateStr)
 
         synchronized(this) {
             val allEntries = load(context)
@@ -410,6 +391,7 @@ object TimelineLogger {
                     .putString("daily_subject_durations_json", dailyJson.toString())
                     .putString("subject_durations_json", globalJson.toString())
                     .apply()
+                SubjectTagManager.invalidateCache()
             } catch (_: Exception) {}
         }
     }
@@ -423,17 +405,7 @@ object TimelineLogger {
         subName: String? = null,
         subColor: String? = null
     ) {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
-        val startCal = java.util.Calendar.getInstance().apply {
-            time = parsed
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        val dayStartMs = startCal.timeInMillis
-        val dayEndMs = dayStartMs + 24L * 3600_000L - 1000L
+        val (dayStartMs, dayEndMs) = dayBoundsMs(dateStr)
 
         synchronized(this) {
             val entries = load(context)
