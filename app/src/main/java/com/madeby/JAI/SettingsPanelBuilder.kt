@@ -1231,8 +1231,12 @@ class SettingsPanelBuilder(private val host: MainActivity) {
                                     ProfileManager.acknowledgeRejection(this@with)
                                 }
                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                    host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
-                                    navigateToPanel(AppPanel.SETTINGS)
+                                    if (!host.isFinishing && !host.isDestroyed) {
+                                        host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
+                                        if (host.currentPanel == AppPanel.SETTINGS) {
+                                            host.refreshSettingsPanelPreservingScroll()
+                                        }
+                                    }
                                 }
                             }
                         }

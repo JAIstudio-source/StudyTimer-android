@@ -3902,7 +3902,7 @@ class MainActivity : AppCompatActivity() {
             AppGuideHelper.maybeShowBlockerPermissionNudge(this)
             if (currentPanel == AppPanel.SETTINGS) {
                 tabPageCache.clear()
-                buildCurrentPanel()
+                refreshSettingsPanelPreservingScroll()
             }
         }
         AppBlockerManager.onStudyTimerResumed(this)
@@ -3914,7 +3914,9 @@ class MainActivity : AppCompatActivity() {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     if (!isFinishing && !isDestroyed) {
                         AppToast.show(this@MainActivity, "🎉 Your profile changes have been approved by the moderator!", Toast.LENGTH_LONG)
-                        if (currentPanel == AppPanel.SETTINGS || currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
+                        if (currentPanel == AppPanel.SETTINGS) {
+                            refreshSettingsPanelPreservingScroll()
+                        } else if (currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
                             buildCurrentPanel()
                         }
                     }
@@ -3923,7 +3925,9 @@ class MainActivity : AppCompatActivity() {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     if (!isFinishing && !isDestroyed) {
                         AppToast.show(this@MainActivity, "⚠️ Your recent profile edit was not approved.", Toast.LENGTH_LONG)
-                        if (currentPanel == AppPanel.SETTINGS || currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
+                        if (currentPanel == AppPanel.SETTINGS) {
+                            refreshSettingsPanelPreservingScroll()
+                        } else if (currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
                             buildCurrentPanel()
                         }
                     }

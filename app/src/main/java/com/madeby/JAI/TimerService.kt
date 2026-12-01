@@ -141,11 +141,19 @@ class TimerService : Service() {
         // certainly killed and restarted by START_STICKY; don't count the dead time.
         private const val MAX_ACCEPTABLE_GAP_SECS = 600L
 
+        private fun closeOpenTimelineAt(context: Context, timestampSecs: Long) {
+            val entries = TimelineLogger.load(context)
+            val lastEntry = entries.lastOrNull()
+            if (lastEntry != null && (lastEntry.state == "STUDYING" || lastEntry.state == "BREAK")) {
+                val idleMs = if (timestampSecs > 0L) maxOf(lastEntry.timestamp + 1000L, timestampSecs * 1000L) else lastEntry.timestamp + 1000L
+                TimelineLogger.recordRaw(context, "IDLE", timestamp = idleMs)
+            }
+        }
+
         @JvmStatic
         fun reconcileStartupState(context: Context): Boolean {
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             var lastTimestamp = sharedPrefs.safeLong("lastTimestamp", 0L)
-            if (lastTimestamp <= 0L) return false
 
             // Auto-correct old backups/prefs that stored lastTimestamp in milliseconds
             if (lastTimestamp > 100_000_000_000L) {
@@ -159,18 +167,14 @@ class TimerService : Service() {
                 ?: "IDLE"
 
             if (timerStateStr == "STUDYING" || timerStateStr == "BREAK") {
+                if (lastTimestamp <= 0L) return false
                 val nowSecs = System.currentTimeMillis() / 1000L
                 val gapSecs = nowSecs - lastTimestamp
                 if (gapSecs <= MAX_ACCEPTABLE_GAP_SECS) {
                     return false
                 }
 
-                val entries = TimelineLogger.load(context)
-                val lastEntry = entries.lastOrNull()
-                if (lastEntry != null && (lastEntry.state == "STUDYING" || lastEntry.state == "BREAK")) {
-                    val idleTimestamp = lastTimestamp * 1000L
-                    TimelineLogger.recordRaw(context, "IDLE", timestamp = idleTimestamp)
-                }
+                closeOpenTimelineAt(context, lastTimestamp)
                 sharedPrefs.edit()
                     .putString("timerState", "IDLE")
                     .putString("timer_state", "IDLE")
@@ -182,6 +186,17 @@ class TimerService : Service() {
                     ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(lastTimestamp * 1000L))
                 StatsEngine(context).reconcileDayTotals(targetDate)
                 return true
+            } else {
+                // If prefs say IDLE/PAUSED (e.g. after a crash or prior auto-pause), ensure no open STUDYING/BREAK entry remains in TimelineLogger
+                val entries = TimelineLogger.load(context)
+                val lastEntry = entries.lastOrNull()
+                if (lastEntry != null && (lastEntry.state == "STUDYING" || lastEntry.state == "BREAK")) {
+                    closeOpenTimelineAt(context, lastTimestamp)
+                    val targetDate = activeSessionDateStr?.takeIf { it.isNotBlank() }
+                        ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(lastEntry.timestamp))
+                    StatsEngine(context).reconcileDayTotals(targetDate)
+                    return true
+                }
             }
             return false
         }
@@ -1065,6 +1080,7 @@ class TimerService : Service() {
                 val rawGap = if (lastElapsedSecs > 0L) (nowElapsed - lastElapsedSecs) else (now - lastTimestamp)
                 if (rawGap > MAX_ACCEPTABLE_GAP_SECS) {
                     android.util.Log.w("TimerService", "Giant time gap of ${rawGap}s detected (>10m). Resetting timer state to PAUSED to prevent 12h inflation.")
+                    closeOpenTimelineAt(this, lastTimestamp)
                     prePauseState = currentTimerState
                     currentTimerState = TimerState.PAUSED
                     lastTimestamp = now
@@ -1795,6 +1811,7 @@ class TimerService : Service() {
             } else {
                 val gap = nowSecs - lastTimestamp
                 if (gap > MAX_ACCEPTABLE_GAP_SECS) {
+                    closeOpenTimelineAt(this, lastTimestamp)
                     accumulatedStudy = 0L
                     currentBreakSeconds = 0L
                     lastTimestamp = 0L
@@ -1836,6 +1853,7 @@ class TimerService : Service() {
         // Only pause if active running session (STUDYING or BREAK). A PAUSED session is already paused.
         if (lastTimestamp > 0L && (nowSecs - lastTimestamp) > MAX_ACCEPTABLE_GAP_SECS && (currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.BREAK)) {
             android.util.Log.w("TimerService", "loadSavedState: Stale active timer state detected with gap of ${nowSecs - lastTimestamp}s. Resetting state to PAUSED to prevent 12h inflation.")
+            closeOpenTimelineAt(this, lastTimestamp)
             prePauseState = currentTimerState
             currentTimerState = TimerState.PAUSED
             lastTimestamp = nowSecs
@@ -1880,6 +1898,7 @@ class TimerService : Service() {
                     if (lectureModeEnabled && focusRemainingSecs <= 0L) {
                         // Lecture countdown already expired — reset to IDLE
                         android.util.Log.d("TimerService", "loadSavedState: clearing stale STUDYING/expired → IDLE")
+                        closeOpenTimelineAt(this, lastTimestamp)
                         currentTimerState = TimerState.IDLE
                         lectureModeEnabled = false
                         lastTimestamp = 0L

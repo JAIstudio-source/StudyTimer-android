@@ -222,18 +222,34 @@ object ProfileSyncService {
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank()) return@withContext current
 
+        var conn: HttpURLConnection? = null
+        var fallbackConn: HttpURLConnection? = null
         try {
+            val userToken = AuthManager.getAccessToken(context)?.takeIf { it.count { c -> c == '.' } == 2 }
+            val authToken = userToken ?: anonKey
             val encodedUserId = java.net.URLEncoder.encode(rawUserId, "UTF-8")
             // Fetch status, username, image, and pending json to correctly reconcile upon moderator approval
-            var url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedUserId&select=profile_status,user_name,profile_image_uri,pending_profile_json,updated_at")
-            var conn = url.openConnection() as HttpURLConnection
+            val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedUserId&select=profile_status,user_name,profile_image_uri,pending_profile_json,updated_at")
+            conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
+            conn.setRequestProperty("Authorization", "Bearer $authToken")
             conn.connectTimeout = 6000
             conn.readTimeout = 6000
 
-            var responseStr = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+            var code = conn.responseCode
+            if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
+                conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("apikey", anonKey)
+                conn.setRequestProperty("Authorization", "Bearer $anonKey")
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                code = conn.responseCode
+            }
+
+            val responseStr = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
             var arr = if (responseStr.isNotEmpty()) JSONArray(responseStr) else JSONArray()
 
             // Fallback: If not found by user_id, search by user_email
@@ -241,10 +257,10 @@ object ProfileSyncService {
             if (arr.length() == 0 && !userEmail.isNullOrBlank() && userEmail != rawUserId) {
                 val encodedEmail = java.net.URLEncoder.encode(userEmail, "UTF-8")
                 val fallbackUrl = URL("$supabaseUrl/rest/v1/user_sync_data?or=(user_id.eq.$encodedEmail,user_email.eq.$encodedEmail)&select=profile_status,user_name,profile_image_uri,pending_profile_json,updated_at")
-                val fallbackConn = fallbackUrl.openConnection() as HttpURLConnection
+                fallbackConn = fallbackUrl.openConnection() as HttpURLConnection
                 fallbackConn.requestMethod = "GET"
                 fallbackConn.setRequestProperty("apikey", anonKey)
-                fallbackConn.setRequestProperty("Authorization", "Bearer $anonKey")
+                fallbackConn.setRequestProperty("Authorization", "Bearer $authToken")
                 fallbackConn.connectTimeout = 6000
                 fallbackConn.readTimeout = 6000
                 if (fallbackConn.responseCode in 200..299) {
@@ -262,6 +278,9 @@ object ProfileSyncService {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to refresh profile status from cloud: ${e.message}")
+        } finally {
+            conn?.disconnect()
+            fallbackConn?.disconnect()
         }
 
         return@withContext ProfileManager.getProfile(context)
