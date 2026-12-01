@@ -11,6 +11,7 @@ object AuthManager {
     private const val KEY_USER_EMAIL = "user_email"
     private const val KEY_USER_NAME = "user_name"
     private const val KEY_ACCESS_TOKEN = "access_token"
+    private const val KEY_REFRESH_TOKEN = "refresh_token"
     private const val KEY_USER_ID = "user_id"
     private const val KEY_PROFILE_IMAGE_URI = "profile_image_uri"
     private const val KEY_LAST_ACTIVE_USER_ID = "last_active_user_id"
@@ -52,7 +53,14 @@ object AuthManager {
         return false
     }
 
-    fun saveUserSession(context: Context, email: String?, name: String?, token: String?, userId: String? = null) {
+    fun saveUserSession(
+        context: Context,
+        email: String?,
+        name: String?,
+        token: String?,
+        userId: String? = null,
+        refreshToken: String? = null
+    ) {
         val actualUserId = if (!userId.isNullOrEmpty()) userId else email
         val prefs = getPrefs(context)
         
@@ -74,6 +82,9 @@ object AuthManager {
             putString(KEY_USER_EMAIL, email)
             putString(KEY_USER_NAME, currentValidName)
             putString(KEY_ACCESS_TOKEN, token?.let { encryptToken(it) })
+            if (!refreshToken.isNullOrBlank()) {
+                putString(KEY_REFRESH_TOKEN, encryptToken(refreshToken))
+            }
             if (!actualUserId.isNullOrEmpty()) {
                 putString(KEY_USER_ID, actualUserId)
                 putString(KEY_LAST_ACTIVE_USER_ID, actualUserId)
@@ -108,6 +119,7 @@ object AuthManager {
             remove(KEY_USER_EMAIL)
             remove(KEY_USER_NAME)
             remove(KEY_ACCESS_TOKEN)
+            remove(KEY_REFRESH_TOKEN)
             remove(KEY_USER_ID)
             remove(KEY_PROFILE_IMAGE_URI)
             apply()
@@ -131,6 +143,21 @@ object AuthManager {
     fun getAccessToken(context: Context): String? {
         val raw = getPrefs(context).getString(KEY_ACCESS_TOKEN, null) ?: return null
         return decryptToken(raw)
+    }
+
+    fun getRefreshToken(context: Context): String? {
+        val raw = getPrefs(context).getString(KEY_REFRESH_TOKEN, null) ?: return null
+        return decryptToken(raw).takeIf { it.isNotBlank() }
+    }
+
+    fun saveTokens(context: Context, accessToken: String, refreshToken: String? = null) {
+        getPrefs(context).edit().apply {
+            putString(KEY_ACCESS_TOKEN, encryptToken(accessToken))
+            if (!refreshToken.isNullOrBlank()) {
+                putString(KEY_REFRESH_TOKEN, encryptToken(refreshToken))
+            }
+            apply()
+        }
     }
 
     private const val KEYSTORE_ALIAS = "StudyTimerAuthTokenKey"
@@ -224,6 +251,7 @@ object AuthManager {
             remove(KEY_USER_EMAIL)
             remove(KEY_USER_NAME)
             remove(KEY_ACCESS_TOKEN)
+            remove(KEY_REFRESH_TOKEN)
             remove(KEY_USER_ID)
             remove(KEY_PROFILE_IMAGE_URI)
             apply()

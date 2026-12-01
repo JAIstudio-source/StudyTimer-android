@@ -248,7 +248,14 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun completeLoginAndSync(email: String, name: String, accessToken: String?, userId: String, avatarUrl: String? = null) {
+    private fun completeLoginAndSync(
+        email: String,
+        name: String,
+        accessToken: String?,
+        userId: String,
+        avatarUrl: String? = null,
+        refreshToken: String? = null
+    ) {
         val backupMgr = BackupManager(this)
         val wasGuest = AuthManager.isGuest(this)
         val isSameUser = AuthManager.isSameUser(this, userId, email)
@@ -264,7 +271,7 @@ class LoginActivity : AppCompatActivity() {
         // Compute after any user-switch reset so a wiped device restores instead of merging stale state
         val hasLocalData = backupMgr.hasLocalStudyData()
 
-        AuthManager.saveUserSession(this, email, name, accessToken, userId)
+        AuthManager.saveUserSession(this, email, name, accessToken, userId, refreshToken)
         if (!avatarUrl.isNullOrBlank()) {
             AuthManager.saveProfileImageUri(this, avatarUrl)
         }
@@ -342,6 +349,7 @@ class LoginActivity : AppCompatActivity() {
                     val responseStr = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = JSONObject(responseStr)
                     val accessToken = json.optString("access_token")
+                    val refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() }
                     val userObj = json.optJSONObject("user")
                     val metaObj = userObj?.optJSONObject("user_metadata") ?: userObj?.optJSONObject("raw_user_meta_data")
                     val fetchedName = metaObj?.optString("full_name")?.takeIf { it.isNotBlank() }
@@ -357,7 +365,7 @@ class LoginActivity : AppCompatActivity() {
 
                     if (accessToken.isNotBlank() && userId.isNotBlank()) {
                         withContext(Dispatchers.Main) {
-                            completeLoginAndSync(email, fetchedName, accessToken, userId, avatarUrl)
+                            completeLoginAndSync(email, fetchedName, accessToken, userId, avatarUrl, refreshToken)
                         }
                     } else {
                         withContext(Dispatchers.Main) {
@@ -385,6 +393,7 @@ class LoginActivity : AppCompatActivity() {
             val fragment = uri.fragment ?: ""
             val query = uri.query ?: ""
             var accessToken: String? = null
+            var refreshToken: String? = null
 
             // Check fragment (e.g. #access_token=...&refresh_token=...)
             if (fragment.contains("access_token=")) {
@@ -396,6 +405,12 @@ class LoginActivity : AppCompatActivity() {
                         } catch (_: Exception) {
                             p.substringAfter("access_token=")
                         }
+                    } else if (p.startsWith("refresh_token=")) {
+                        refreshToken = try {
+                            java.net.URLDecoder.decode(p.substringAfter("refresh_token="), "UTF-8")
+                        } catch (_: Exception) {
+                            p.substringAfter("refresh_token=")
+                        }
                     }
                 }
             }
@@ -404,9 +419,12 @@ class LoginActivity : AppCompatActivity() {
             if (accessToken.isNullOrBlank() && query.contains("access_token=")) {
                 accessToken = uri.getQueryParameter("access_token")
             }
+            if (refreshToken.isNullOrBlank() && query.contains("refresh_token=")) {
+                refreshToken = uri.getQueryParameter("refresh_token")
+            }
 
             if (!accessToken.isNullOrBlank()) {
-                fetchSupabaseProfileAndCompleteLogin(accessToken)
+                fetchSupabaseProfileAndCompleteLogin(accessToken, refreshToken)
             } else {
                 val errorDesc = uri.getQueryParameter("error_description")
                     ?: if (fragment.contains("error_description=")) fragment.substringAfter("error_description=").substringBefore("&") else null
@@ -418,7 +436,7 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun fetchSupabaseProfileAndCompleteLogin(accessToken: String) {
+    private fun fetchSupabaseProfileAndCompleteLogin(accessToken: String, refreshToken: String? = null) {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
 
@@ -467,7 +485,7 @@ class LoginActivity : AppCompatActivity() {
             if (name.isBlank()) name = email.substringBefore("@")
 
             withContext(Dispatchers.Main) {
-                completeLoginAndSync(email, name, accessToken, userId, avatarUrl)
+                completeLoginAndSync(email, name, accessToken, userId, avatarUrl, refreshToken)
             }
         }
     }

@@ -708,6 +708,7 @@ object LeaderboardManager {
 
             val code = conn.responseCode
             if (code in 200..299) {
+                clearCache()
                 true
             } else {
                 Log.w(TAG, "overrideLeaderboardDailyTotal failed with code $code")
@@ -832,7 +833,7 @@ object LeaderboardManager {
      * Fetches the current user's remote total_seconds for [dateStr] from Supabase daily_leaderboard.
      * Returns null if unavailable or no row exists yet.
      */
-    private fun fetchRemoteDailyTotalSeconds(context: Context, userId: String, dateStr: String): Int? {
+    fun fetchRemoteDailyTotalSeconds(context: Context, userId: String, dateStr: String): Int? {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isBlank()) return null
@@ -866,18 +867,31 @@ object LeaderboardManager {
      * Records an admin-matched bonus when Supabase has a higher total_seconds than local verified sessions,
      * so subsequent study sessions add on top of the admin-matched total instead of reverting it.
      */
-    private fun reconcileRemoteAdminBonus(
+    fun reconcileRemoteAdminBonus(
         context: Context,
         dateStr: String,
         remoteTotalSecs: Int,
         preIncrementLocalRealSecs: Long? = null
     ) {
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        val localBase = preIncrementLocalRealSecs ?: getLocalOnlyTimerFocusSecondsForDate(context, dateStr)
+        val localBase = preIncrementLocalRealSecs ?: getRawRealTimerFocusSecondsForDate(context, dateStr)
         val existingBonus = prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L)
         if (remoteTotalSecs.toLong() > localBase + existingBonus) {
             val newBonus = (remoteTotalSecs.toLong() - localBase).coerceAtLeast(0L)
             prefs.edit().putLong("admin_leaderboard_bonus_secs_$dateStr", newBonus).apply()
+        }
+    }
+
+    fun setAdminLeaderboardBonus(context: Context, dateStr: String, bonusSecs: Long) {
+        val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val clamped = bonusSecs.coerceAtLeast(0L)
+        prefs.edit().apply {
+            if (clamped > 0L) {
+                putLong("admin_leaderboard_bonus_secs_$dateStr", clamped)
+            } else {
+                remove("admin_leaderboard_bonus_secs_$dateStr")
+            }
+            apply()
         }
     }
 
@@ -888,7 +902,15 @@ object LeaderboardManager {
             .apply()
     }
 
-    private fun getLocalOnlyTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
+    fun getRawRealTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
+        return getLocalOnlyTimerFocusSecondsForDate(context, dateStr, includeBonus = false).coerceAtLeast(0L)
+    }
+
+    private fun getLocalOnlyTimerFocusSecondsForDate(
+        context: Context,
+        dateStr: String,
+        includeBonus: Boolean = true
+    ): Long {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val parsed = runCatching { sdf.parse(dateStr) }.getOrNull() ?: Date()
         val startCal = Calendar.getInstance().apply {
@@ -919,9 +941,16 @@ object LeaderboardManager {
         } else {
             0L
         }
-        val devBonus = prefs.getLong("dev_leaderboard_bonus_secs_$dateStr", 0L)
+        val bonus = if (includeBonus) {
+            maxOf(
+                prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L),
+                prefs.getLong("dev_leaderboard_bonus_secs_$dateStr", 0L)
+            )
+        } else {
+            0L
+        }
 
-        return (realSessionSum + inFlightStudy + devBonus).coerceAtLeast(0L)
+        return (realSessionSum + inFlightStudy + bonus).coerceAtLeast(0L)
     }
 
     /**
@@ -945,7 +974,15 @@ object LeaderboardManager {
     suspend fun syncVerifiedOfflineStudy(context: Context): Boolean = withContext(Dispatchers.IO) {
         if (!AuthManager.isLoggedIn(context) || !isParticipating(context)) return@withContext false
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
+        val userId = AuthManager.getUserId(context)
+        var verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
+        if (!userId.isNullOrBlank()) {
+            val remoteSecs = fetchRemoteDailyTotalSeconds(context, userId, todayStr)
+            if (remoteSecs != null && remoteSecs > verifiedSecs) {
+                reconcileRemoteAdminBonus(context, todayStr, remoteSecs)
+                verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
+            }
+        }
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val timerState = prefs.getString("timerState", "IDLE") ?: "IDLE"
         val isStudying = (timerState == "STUDYING")

@@ -431,25 +431,33 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
         CoroutineScope(Dispatchers.Main).launch {
             val result = withContext(Dispatchers.IO) {
                 val nowMs = System.currentTimeMillis()
-                val todayRealSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(
-                    host,
-                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-                ).toInt()
+                val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                val fetchResult = LeaderboardManager.fetchLeaderboard(host, selectedPeriod, forceRefresh)
+                val currentUserId = AuthManager.getUserId(host)?.trim()
+
+                var todayRealSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(host, todayStr).toInt()
+                if (selectedPeriod == LeaderboardPeriod.DAILY && fetchResult.isSuccess && !currentUserId.isNullOrBlank()) {
+                    val remoteSelf = fetchResult.getOrNull()?.firstOrNull { it.userId == currentUserId }
+                    if (remoteSelf != null && remoteSelf.totalSeconds > todayRealSecs) {
+                        LeaderboardManager.reconcileRemoteAdminBonus(host, todayStr, remoteSelf.totalSeconds)
+                        todayRealSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(host, todayStr).toInt()
+                    }
+                }
+
                 if (todayRealSecs > 0 && AuthManager.isLoggedIn(host) && LeaderboardManager.isParticipating(host) && (nowMs - lastPresenceSyncTimestamp >= 60_000L)) {
                     lastPresenceSyncTimestamp = nowMs
                     val sp = host.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
                     val tState = sp.getString("timerState", "IDLE") ?: "IDLE"
                     val isStudying = (tState == "STUDYING")
                     val curSub = SubjectTagManager.getSelectedSubject(host)
-                    LeaderboardManager.overrideLeaderboardDailyTotal(
+                    LeaderboardManager.updateStudyPresence(
                         host,
-                        todayRealSecs,
                         isStudying = isStudying,
                         subject = curSub.name,
                         color = curSub.colorHex
                     )
                 }
-                LeaderboardManager.fetchLeaderboard(host, selectedPeriod, forceRefresh)
+                fetchResult
             }
             if (host.isFinishing || host.isDestroyed || !root.isAttachedToWindow) {
                 onComplete?.invoke()

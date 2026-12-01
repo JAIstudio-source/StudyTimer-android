@@ -3825,10 +3825,31 @@ object DeveloperToolsHelper {
                 if (isFocusCategory && (actionMode == 1 || syncLeaderboard)) {
                     val subName = selectedSubject?.name ?: "General Focus"
                     val subColor = selectedSubject?.colorHex ?: "#3b82f6"
+                    val rawRealBase = LeaderboardManager.getRawRealTimerFocusSecondsForDate(activity, targetDateStr)
+                    val targetLeaderboardSecs = if (syncLeaderboard) {
+                        LeaderboardManager.setAdminLeaderboardBonus(
+                            activity,
+                            targetDateStr,
+                            (newTotalFocus - rawRealBase).coerceAtLeast(0L)
+                        )
+                        newTotalFocus.toInt()
+                    } else {
+                        // actionMode == 1 without syncLeaderboard: clamp bonus so deducted real time isn't masked
+                        val existingBonus = sharedPrefs.getLong("admin_leaderboard_bonus_secs_$targetDateStr", 0L)
+                        if (existingBonus > 0L && newTotalFocus < rawRealBase + existingBonus) {
+                            LeaderboardManager.setAdminLeaderboardBonus(
+                                activity,
+                                targetDateStr,
+                                (newTotalFocus - rawRealBase).coerceAtLeast(0L)
+                            )
+                        }
+                        LeaderboardManager.getRealTimerFocusSecondsForDate(activity, targetDateStr).toInt()
+                    }
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         LeaderboardManager.overrideLeaderboardDailyTotal(
                             context = activity,
-                            totalSeconds = if (syncLeaderboard && actionMode != 1) newTotalFocus.toInt() else LeaderboardManager.getRealTimerFocusSecondsForDate(activity, targetDateStr).toInt(),
+                            totalSeconds = targetLeaderboardSecs,
+                            studyDate = targetDateStr,
                             subject = subName,
                             color = subColor
                         )

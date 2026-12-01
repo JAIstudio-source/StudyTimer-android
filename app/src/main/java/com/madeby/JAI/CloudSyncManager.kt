@@ -40,7 +40,8 @@ object CloudSyncManager {
         "last_joined_room_json",
         "user_created_rooms_json",
         "dev_mock_active",
-        "dev_mock_rooms_json"
+        "dev_mock_rooms_json",
+        "timeline_logs"
     )
 
     data class CloudRecordMetadata(
@@ -52,8 +53,21 @@ object CloudSyncManager {
         val profileImageUri: String
     )
 
-    fun pruneLargePrefsData(prefsJson: JSONObject, maxAllowedLen: Int = 47000) {
+    private val PROTECTED_PREFS_KEYS = setOf(
+        "auth_user_name",
+        "auth_profile_image_uri",
+        "__subject_tags_data__",
+        "__exam_countdowns_data__",
+        "selected_subject_id",
+        "daily_goal_minutes",
+        "current_streak",
+        "last_study_date",
+        "last_modified_timestamp"
+    )
+
+    fun pruneLargePrefsData(prefsJson: JSONObject, maxAllowedLen: Int = 45000) {
         if (prefsJson.toString().length <= maxAllowedLen) return
+
         val snapshotKeys = mutableListOf<String>()
         val keys = prefsJson.keys()
         while (keys.hasNext()) {
@@ -63,40 +77,141 @@ object CloudSyncManager {
             }
         }
         snapshotKeys.sort()
+
+        // Pass 1: Keep at least 14 recent planner snapshots if that's enough
         while (snapshotKeys.size > 14 && prefsJson.toString().length > maxAllowedLen) {
-            val oldest = snapshotKeys.removeAt(0)
-            prefsJson.remove(oldest)
+            prefsJson.remove(snapshotKeys.removeAt(0))
         }
+
+        // Pass 2: Drop non-essential transient keys
         if (prefsJson.toString().length > maxAllowedLen) {
             prefsJson.remove("daily_break_today")
             prefsJson.remove("focus_time_today")
             prefsJson.remove("dev_mock_rooms_json")
             prefsJson.remove("user_created_rooms_json")
+            prefsJson.remove("timeline_logs")
+        }
+
+        // Pass 3: Drop remaining older planner snapshots if still over limit
+        while (snapshotKeys.isNotEmpty() && prefsJson.toString().length > maxAllowedLen) {
+            prefsJson.remove(snapshotKeys.removeAt(0))
+        }
+
+        // Pass 4: Iteratively drop largest non-protected keys until under maxAllowedLen
+        while (prefsJson.toString().length > maxAllowedLen) {
+            var largestKey: String? = null
+            var largestLen = -1
+            val remainingKeys = prefsJson.keys()
+            while (remainingKeys.hasNext()) {
+                val k = remainingKeys.next()
+                if (k in PROTECTED_PREFS_KEYS) continue
+                val vLen = prefsJson.opt(k)?.toString()?.length ?: 0
+                if (vLen > largestLen) {
+                    largestLen = vLen
+                    largestKey = k
+                }
+            }
+            if (largestKey == null) break
+            prefsJson.remove(largestKey)
+        }
+    }
+
+    private fun pruneTimelineToMaxChars(timelineArr: JSONArray, maxAllowedLen: Int): String {
+        val full = timelineArr.toString()
+        if (full.length <= maxAllowedLen) return full
+        val trimmed = JSONArray()
+        // Keep the newest entries (at the end of timelineArr) that fit within maxAllowedLen
+        val kept = ArrayList<JSONObject>()
+        var runningLen = 2 // "[]"
+        for (i in timelineArr.length() - 1 downTo 0) {
+            val obj = timelineArr.optJSONObject(i) ?: continue
+            val itemLen = obj.toString().length + 1
+            if (runningLen + itemLen > maxAllowedLen && kept.isNotEmpty()) break
+            kept.add(obj)
+            runningLen += itemLen
+        }
+        for (i in kept.size - 1 downTo 0) {
+            trimmed.put(kept[i])
+        }
+        return trimmed.toString()
+    }
+
+    private val refreshLock = Any()
+
+    private fun isUsableSupabaseJwt(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        val parts = token.split(".")
+        if (parts.size != 3) return false
+        return try {
+            val payloadBytes = android.util.Base64.decode(
+                parts[1],
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+            )
+            val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
+            val iss = json.optString("iss", "")
+            if (iss.contains("google", ignoreCase = true) || iss.contains("accounts.google.com", ignoreCase = true)) {
+                false
+            } else {
+                val exp = json.optLong("exp", 0L)
+                !(exp > 0L && (System.currentTimeMillis() / 1000L) >= (exp - 30L))
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun refreshAccessToken(context: Context, supabaseUrl: String, anonKey: String): String? {
+        if (supabaseUrl.isBlank() || anonKey.isBlank()) return null
+        synchronized(refreshLock) {
+            // Re-check in case another thread already refreshed the token while we waited
+            val current = AuthManager.getAccessToken(context)?.trim()
+            if (isUsableSupabaseJwt(current)) return current
+
+            val refreshToken = AuthManager.getRefreshToken(context) ?: return null
+            var conn: HttpURLConnection? = null
+            return try {
+                val url = URL("$supabaseUrl/auth/v1/token?grant_type=refresh_token")
+                conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("apikey", anonKey)
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.doOutput = true
+
+                val body = JSONObject().put("refresh_token", refreshToken).toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(resp)
+                    val newAccess = json.optString("access_token").trim()
+                    val newRefresh = json.optString("refresh_token").takeIf { it.isNotBlank() }
+                    if (newAccess.isNotBlank()) {
+                        AuthManager.saveTokens(context, newAccess, newRefresh)
+                        Log.d("CloudSyncManager", "Successfully refreshed Supabase access token.")
+                        newAccess
+                    } else {
+                        null
+                    }
+                } else {
+                    Log.w("CloudSyncManager", "Supabase token refresh failed with HTTP $code")
+                    null
+                }
+            } catch (e: Exception) {
+                Log.w("CloudSyncManager", "Supabase token refresh error", e)
+                null
+            } finally {
+                conn?.disconnect()
+            }
         }
     }
 
     fun resolveAuthToken(context: Context, anonKey: String): String {
         val token = AuthManager.getAccessToken(context)?.trim()
-        if (token.isNullOrBlank()) return anonKey
-        val parts = token.split(".")
-        if (parts.size != 3) return anonKey
-        return try {
-            val payloadBytes = android.util.Base64.decode(parts[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
-            val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
-            val iss = json.optString("iss", "")
-            if (iss.contains("google", ignoreCase = true) || iss.contains("accounts.google.com", ignoreCase = true)) {
-                anonKey
-            } else {
-                val exp = json.optLong("exp", 0L)
-                if (exp > 0L && (System.currentTimeMillis() / 1000L) >= (exp - 30L)) {
-                    anonKey
-                } else {
-                    token
-                }
-            }
-        } catch (_: Exception) {
-            anonKey
-        }
+        if (isUsableSupabaseJwt(token)) return token!!
+        return refreshAccessToken(context, BuildConfig.SUPABASE_URL, anonKey) ?: anonKey
     }
 
     sealed class SyncCheckResult {
@@ -445,12 +560,15 @@ object CloudSyncManager {
             } catch (_: Exception) { "" }
             Log.d("CloudSyncManager", "Cloud sync POST response code: $code, response: $responseBody")
 
-            // Auto-recovery for check_payload_size constraint: prune older snapshots and retry once
+            // Auto-recovery for check_payload_size constraint: prune prefs & timeline and retry
             if (code == 400 && responseBody.contains("check_payload_size")) {
-                Log.w("CloudSyncManager", "POST violated check_payload_size constraint. Pruning older snapshots down to 35,000 characters and retrying...")
-                pruneLargePrefsData(prefsJson, maxAllowedLen = 35000)
+                Log.w("CloudSyncManager", "POST violated check_payload_size constraint (prefs=${payload.optString("prefs_data").length}, timeline=${payload.optString("timeline_data").length}). Pruning and retrying...")
+                pruneLargePrefsData(prefsJson, maxAllowedLen = 24000)
+                val prunedTimeline = pruneTimelineToMaxChars(timelineArr, maxAllowedLen = 20000)
                 payload.put("prefs_data", prefsJson.toString())
+                payload.put("timeline_data", prunedTimeline)
                 payloadString = payload.toString()
+                Log.d("CloudSyncManager", "Retrying POST with pruned payload (prefs=${payload.optString("prefs_data").length}, timeline=${prunedTimeline.length})")
                 conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("apikey", anonKey)
@@ -526,7 +644,12 @@ object CloudSyncManager {
                 if (LeaderboardManager.isParticipating(context)) {
                     try {
                         val todayKeyFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-                        val effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
+                        var effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
+                        val remoteSecs = LeaderboardManager.fetchRemoteDailyTotalSeconds(context, userId, todayKeyFmt)
+                        if (remoteSecs != null && remoteSecs > effectiveSecs) {
+                            LeaderboardManager.reconcileRemoteAdminBonus(context, todayKeyFmt, remoteSecs)
+                            effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
+                        }
                         
                         val publicAvatar = ProfileManager.getPublicAvatarUrl(context).ifBlank { userName.firstOrNull()?.uppercaseChar()?.toString() ?: "S" }
                         val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
@@ -585,7 +708,12 @@ object CloudSyncManager {
                     } else ""
                 } catch (_: Exception) { "" }
 
-                val fullErr = if (serverMsg.isNotBlank()) {
+                val fullErr = if ((code == 401 || code == 403) &&
+                    authToken == anonKey &&
+                    responseBody.contains("row-level security", ignoreCase = true)
+                ) {
+                    "Cloud sync session expired. Please sign out and sign in again to refresh your session."
+                } else if (serverMsg.isNotBlank()) {
                     "Cloud sync failed: $serverMsg (Server HTTP $code)"
                 } else {
                     "Cloud sync failed (Server HTTP $code)"
@@ -1363,8 +1491,9 @@ object CloudSyncManager {
                 conn.requestMethod = "DELETE"
                 conn.connectTimeout = 10000
                 conn.readTimeout = 10000
+                val authToken = resolveAuthToken(context, anonKey)
                 conn.setRequestProperty("apikey", anonKey)
-                conn.setRequestProperty("Authorization", "Bearer $anonKey")
+                conn.setRequestProperty("Authorization", "Bearer $authToken")
                 deletedSync = conn.responseCode in 200..299
             } finally {
                 conn.disconnect()
