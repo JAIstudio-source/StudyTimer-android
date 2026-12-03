@@ -796,37 +796,9 @@ object LeaderboardManager {
      * - MONTHLY: 1st of month to Today
      */
     fun getRealTimerFocusSecondsForPeriod(context: Context, period: LeaderboardPeriod): Long {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val now = Calendar.getInstance()
-
-        val startCal = when (period) {
-            LeaderboardPeriod.DAILY -> Calendar.getInstance().apply {
-                timeInMillis = now.timeInMillis
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            LeaderboardPeriod.WEEKLY -> WeekHelper.mondayOf(now)
-            LeaderboardPeriod.MONTHLY -> Calendar.getInstance().apply {
-                timeInMillis = now.timeInMillis
-                set(Calendar.DAY_OF_MONTH, 1)
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-        }
-
-        var totalVerifiedSecs = 0L
-        val scanCal = Calendar.getInstance().apply { timeInMillis = startCal.timeInMillis }
-        val todayCal = Calendar.getInstance().apply { timeInMillis = now.timeInMillis }
-        while (!scanCal.after(todayCal)) {
-            val dStr = sdf.format(scanCal.time)
-            totalVerifiedSecs += getRealTimerFocusSecondsForDate(context, dStr)
-            scanCal.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return totalVerifiedSecs.coerceAtLeast(0L)
+        return FocusTimeProvider.computePeriodDateKeys(period)
+            .sumOf { dStr -> getRealTimerFocusSecondsForDate(context, dStr) }
+            .coerceAtLeast(0L)
     }
 
     /**
@@ -934,23 +906,18 @@ object LeaderboardManager {
         val isToday = dateStr == sdf.format(Date())
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val timerState = prefs.getString("timerState", "IDLE") ?: "IDLE"
-        val inFlightStudy = if (isToday && timerState == "STUDYING" && parsedAll.openFocusStart != null && !parsedAll.openFocusManual) {
-            val effectiveStart = maxOf(parsedAll.openFocusStart, dayStartMs)
-            val gapMs = (System.currentTimeMillis() - effectiveStart).coerceAtLeast(0L)
-            minOf(gapMs, 14400_000L) / 1000L
-        } else {
-            0L
-        }
-        val bonus = if (includeBonus) {
-            maxOf(
-                prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L),
-                prefs.getLong("dev_leaderboard_bonus_secs_$dateStr", 0L)
-            )
-        } else {
-            0L
-        }
-
-        return (realSessionSum + inFlightStudy + bonus).coerceAtLeast(0L)
+        return FocusTimeProvider.computeVerifiedFocusSeconds(
+            realSessionSumSecs = realSessionSum,
+            isToday = isToday,
+            timerState = timerState,
+            openFocusStartMs = parsedAll.openFocusStart,
+            openFocusManual = parsedAll.openFocusManual,
+            dayStartMs = dayStartMs,
+            nowMs = System.currentTimeMillis(),
+            adminBonusSecs = prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L),
+            devBonusSecs = prefs.getLong("dev_leaderboard_bonus_secs_$dateStr", 0L),
+            includeBonus = includeBonus
+        )
     }
 
     /**

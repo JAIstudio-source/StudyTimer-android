@@ -599,9 +599,7 @@ class TimerService : Service() {
     }
 
     private fun syncPresence(isStudying: Boolean, subName: String = "", subColor: String = "#3b82f6") {
-        serviceScope.launch {
-            LeaderboardManager.updateStudyPresence(this@TimerService, isStudying, subName, subColor)
-        }
+        TimerSessionSyncHelper.syncPresence(this, serviceScope, isStudying, subName, subColor)
     }
 
     private fun handlePause() {
@@ -617,9 +615,9 @@ class TimerService : Service() {
             val chunk = (accumulatedStudy - lastLeaderboardSyncStudySecs).toInt()
             lastLeaderboardSyncStudySecs = accumulatedStudy
             val sub = SubjectTagManager.getSelectedSubject(this)
-            serviceScope.launch {
-                LeaderboardManager.syncStudyProgress(this@TimerService, chunk, isStudying = false, sub.name, sub.colorHex)
-            }
+            TimerSessionSyncHelper.syncProgress(
+                this, serviceScope, chunk, isStudying = false, sub.name, sub.colorHex
+            )
         } else {
             syncPresence(false)
         }
@@ -629,69 +627,21 @@ class TimerService : Service() {
     }
 
     private fun finalizeSessionStats(completed: Boolean = false, alreadyFinalized: Boolean = false, preserveMicroSession: Boolean = false) {
-        val isMicroSession = !preserveMicroSession && accumulatedStudy < 60L
-        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val sharedPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        val savedFocus = sharedPrefs.getLong("${todayStr}_focus_total", 0L)
-        val savedBreak = sharedPrefs.getLong("${todayStr}_break_total", 0L)
-
-        if (!isMicroSession) {
-            AppAnalytics.trackSessionEnd(this, timerMode, accumulatedStudy, completed = completed)
-        }
-
-        val remainingSecs = if (!isMicroSession && accumulatedStudy > lastLeaderboardSyncStudySecs) (accumulatedStudy - lastLeaderboardSyncStudySecs).toInt() else 0
+        val prevSynced = lastLeaderboardSyncStudySecs
         lastLeaderboardSyncStudySecs = 0L
         lastPeriodicCloudSyncStudySecs = 0L
-        val currentSub = SubjectTagManager.getSelectedSubject(this)
-        serviceScope.launch {
-            if (remainingSecs > 0) {
-                LeaderboardManager.syncStudyProgress(this@TimerService, remainingSecs, isStudying = false, currentSub.name, currentSub.colorHex)
-            } else {
-                LeaderboardManager.updateStudyPresence(this@TimerService, false)
-            }
-        }
-
-        sharedPrefs.edit().apply {
-            if (!alreadyFinalized && !isMicroSession) {
-                putLong("${todayStr}_focus_total", savedFocus + accumulatedStudy)
-                if (!sharedPrefs.contains("first_study_session_date")) {
-                    putString("first_study_session_date", todayStr)
-                }
-                putLong("${todayStr}_break_total", savedBreak + currentBreakSeconds)
-            }
-            if (!sharedPrefs.contains("${todayStr}_goal_secs")) {
-                GoalHistoryManager.setDailyGoal(this@TimerService, StatsEngine.getDailyGoalSecs(sharedPrefs), forDateStr = todayStr)
-            }
-            putLong("focus_remaining_secs", 0L)
-            putLong("break_countdown_secs", 0L)
-            putLong("break_remaining_secs", 0L)
-            putBoolean("lecture_mode_enabled", false)
-            remove("active_lecture_subject_id")
-            putLong("last_leaderboard_sync_study_secs", 0L)
-            putLong("session_start_timestamp_ms", 0L)
-            putLong("last_data_modified_timestamp", System.currentTimeMillis())
-            apply()
-        }
-
-        val stopPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        if (stopPrefs.getBoolean("pomo_grace_realloc_pending", false)) {
-            val origSubId = stopPrefs.getString("pomo_grace_orig_subject_id", null) ?: SubjectTagManager.getSelectedSubject(this).id
-            SubjectTagManager.finalizePomoGraceReallocation(this, origSubId)
-        }
-
-        val appCtx = applicationContext
-        postStopSyncScope.launch {
-            try {
-                val backupMgr = BackupManager(appCtx)
-                backupMgr.markDataModified()
-                backupMgr.runSilentAutoBackup()
-                if (AuthManager.isLoggedIn(appCtx)) {
-                    CloudSyncManager.syncDataToCloud(appCtx, force = true)
-                }
-            } catch (e: Exception) {
-                Log.w("TimerService", "Auto-sync after session finalize non-fatal exception", e)
-            }
-        }
+        TimerSessionSyncHelper.finalizeSession(
+            context = this,
+            serviceScope = serviceScope,
+            postStopSyncScope = postStopSyncScope,
+            timerMode = timerMode,
+            accumulatedStudy = accumulatedStudy,
+            currentBreakSeconds = currentBreakSeconds,
+            lastLeaderboardSyncStudySecs = prevSynced,
+            completed = completed,
+            alreadyFinalized = alreadyFinalized,
+            preserveMicroSession = preserveMicroSession
+        )
     }
 
     private fun handleStop(completed: Boolean = false, alreadyFinalized: Boolean = false) {
@@ -1528,65 +1478,19 @@ class TimerService : Service() {
     }
 
     private fun postInactivityCheckNotification() {
-        ensureCompletionChannel()
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPending = PendingIntent.getActivity(
-            this, 10, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val confirmIntent = Intent(this, TimerService::class.java).apply {
-            action = ACTION_CONFIRM_ACTIVITY
-        }
-        val confirmPending = PendingIntent.getService(
-            this, 11, confirmIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-        val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_INACTIVITY)
-            .setSmallIcon(R.drawable.ic_flame)
-            .setContentTitle("Are you still studying?")
-            .setContentText("3.5 hours continuous study reached. Tap below to confirm you are active.")
-            .setAutoCancel(true)
-            .setSound(soundUri)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openPending)
-            .addAction(R.drawable.ic_flame, "I'm Still Studying", confirmPending)
-            .build()
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(INACTIVITY_CHECK_NOTIFICATION_ID, notification)
+        TimerNotificationHelper.postInactivityCheck(this, INACTIVITY_CHECK_NOTIFICATION_ID, ACTION_CONFIRM_ACTIVITY)
     }
 
     private fun cancelInactivityCheckNotification() {
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(INACTIVITY_CHECK_NOTIFICATION_ID)
+        TimerNotificationHelper.cancelInactivityCheck(this, INACTIVITY_CHECK_NOTIFICATION_ID)
     }
 
     private fun postAutoPausedNotification(message: String = "Study timer paused after 3.5h continuous session without activity check-in.") {
-        ensureCompletionChannel()
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPending = PendingIntent.getActivity(
-            this, 12, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val soundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-        val notification = NotificationCompat.Builder(this, NotificationHelper.CHANNEL_INACTIVITY)
-            .setSmallIcon(R.drawable.ic_small_app_logo)
-            .setContentTitle("Timer Auto-Paused")
-            .setContentText(message)
-            .setAutoCancel(true)
-            .setSound(soundUri)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openPending)
-            .build()
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NotificationHelper.NOTIFICATION_ID_AUTO_PAUSED, notification)
+        TimerNotificationHelper.postAutoPaused(this, message)
     }
 
     private fun ensureCompletionChannel() {
-        NotificationHelper.createAllNotificationChannels(this)
+        TimerNotificationHelper.ensureChannels(this)
     }
 
     private fun maybeFireGoalReached() {
@@ -1685,9 +1589,9 @@ class TimerService : Service() {
         // 4. Sync previous day's remaining study chunk to Leaderboard
         if (studyForPrevDay > lastLeaderboardSyncStudySecs) {
             val chunk = (studyForPrevDay - lastLeaderboardSyncStudySecs).toInt().coerceIn(0, MAX_ACCEPTABLE_GAP_SECS.toInt())
-            serviceScope.launch {
-                LeaderboardManager.syncStudyProgress(this@TimerService, chunk, isStudying = false, currentSub.name, currentSub.colorHex, studyDate = prevDayStr)
-            }
+            TimerSessionSyncHelper.syncProgress(
+                this, serviceScope, chunk, isStudying = false, currentSub.name, currentSub.colorHex, studyDate = prevDayStr
+            )
         }
 
         // 5. Post-midnight remainder (time elapsed on the new day so far)
@@ -1730,18 +1634,9 @@ class TimerService : Service() {
             GoalHistoryManager.setDailyGoal(this, configuredGoal, forDateStr = newDateStr)
         }
 
-        serviceScope.launch(Dispatchers.IO) {
-            try {
-                val backupMgr = BackupManager(this@TimerService)
-                backupMgr.markDataModified()
-                backupMgr.runSilentAutoBackup()
-                if (AuthManager.isLoggedIn(this@TimerService)) {
-                    CloudSyncManager.syncDataToCloud(this@TimerService, force = true)
-                }
-            } catch (e: Exception) {
-                Log.w("TimerService", "Auto-sync at midnight rollover non-fatal exception", e)
-            }
-        }
+        TimerSessionSyncHelper.runBackupAndCloudSync(
+            this, serviceScope, forceCloud = true, logTag = "TimerService"
+        )
 
         saveState()
         updateForegroundNotification()

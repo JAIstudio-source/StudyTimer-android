@@ -14,9 +14,94 @@ import java.util.Locale
 object FocusTimeProvider {
 
     private const val PREFS_NAME = "StudyTimerPrefs"
+    private const val MAX_IN_FLIGHT_MS = 14400_000L
 
     fun getTodayKey(): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    /**
+     * Pure calculation for Today's total focus time in seconds.
+     * Combines committed focus total for today and any active in-flight study session.
+     */
+    internal fun computeTodayFocusSeconds(
+        committedTodaySecs: Long,
+        timerState: String,
+        accumulatedStudySecs: Long
+    ): Long {
+        val runningStudy = if (timerState != "IDLE") {
+            accumulatedStudySecs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return (committedTodaySecs.coerceAtLeast(0L) + runningStudy).coerceAtLeast(0L)
+    }
+
+    /**
+     * Pure calculation of verified (non-manual) timer focus seconds for a single date.
+     * Shared by Leaderboard calculations to keep in-flight and bonus rules consistent and testable.
+     */
+    internal fun computeVerifiedFocusSeconds(
+        realSessionSumSecs: Long,
+        isToday: Boolean,
+        timerState: String,
+        openFocusStartMs: Long?,
+        openFocusManual: Boolean,
+        dayStartMs: Long,
+        nowMs: Long,
+        adminBonusSecs: Long = 0L,
+        devBonusSecs: Long = 0L,
+        includeBonus: Boolean = true
+    ): Long {
+        val inFlightStudy = if (isToday && timerState == "STUDYING" && openFocusStartMs != null && !openFocusManual) {
+            val effectiveStart = maxOf(openFocusStartMs, dayStartMs)
+            val gapMs = (nowMs - effectiveStart).coerceAtLeast(0L)
+            minOf(gapMs, MAX_IN_FLIGHT_MS) / 1000L
+        } else {
+            0L
+        }
+        val bonus = if (includeBonus) {
+            maxOf(adminBonusSecs.coerceAtLeast(0L), devBonusSecs.coerceAtLeast(0L))
+        } else {
+            0L
+        }
+        return (realSessionSumSecs.coerceAtLeast(0L) + inFlightStudy + bonus).coerceAtLeast(0L)
+    }
+
+    /**
+     * Returns all "yyyy-MM-dd" date keys from the start of [period] through [nowMillis] inclusive.
+     */
+    internal fun computePeriodDateKeys(
+        period: LeaderboardPeriod,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<String> {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val now = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val startCal = when (period) {
+            LeaderboardPeriod.DAILY -> Calendar.getInstance().apply {
+                timeInMillis = now.timeInMillis
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            LeaderboardPeriod.WEEKLY -> WeekHelper.mondayOf(now)
+            LeaderboardPeriod.MONTHLY -> Calendar.getInstance().apply {
+                timeInMillis = now.timeInMillis
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        }
+        val keys = ArrayList<String>()
+        val scanCal = Calendar.getInstance().apply { timeInMillis = startCal.timeInMillis }
+        while (!scanCal.after(now)) {
+            keys.add(sdf.format(scanCal.time))
+            scanCal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return keys
     }
 
     /**
@@ -27,15 +112,9 @@ object FocusTimeProvider {
         val sp = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val todayStr = getTodayKey()
         val committedToday = sp.getLong("${todayStr}_focus_total", 0L)
-
         val timerStateStr = sp.getString("timerState", "IDLE") ?: "IDLE"
-        val runningStudy = if (timerStateStr != "IDLE") {
-            sp.getLong("accumulatedStudy", 0L).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-
-        return (committedToday + runningStudy).coerceAtLeast(0L)
+        val accumulated = sp.getLong("accumulatedStudy", 0L)
+        return computeTodayFocusSeconds(committedToday, timerStateStr, accumulated)
     }
 
     /**
@@ -55,38 +134,8 @@ object FocusTimeProvider {
      * Calculates the real focus seconds across a leaderboard period (DAILY, WEEKLY, MONTHLY).
      */
     fun getFocusSecondsForPeriod(context: Context, period: LeaderboardPeriod): Long {
-        return when (period) {
-            LeaderboardPeriod.DAILY -> getTodayFocusSeconds(context)
-            LeaderboardPeriod.WEEKLY -> {
-                val now = Calendar.getInstance()
-                val mondayCal = WeekHelper.mondayOf(now)
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val todayStr = getTodayKey()
-
-                var sum = 0L
-                val scanCal = Calendar.getInstance().apply { timeInMillis = mondayCal.timeInMillis }
-                while (!scanCal.after(now)) {
-                    val dStr = sdf.format(scanCal.time)
-                    sum += getFocusSecondsForDate(context, dStr)
-                    scanCal.add(Calendar.DAY_OF_YEAR, 1)
-                }
-                sum
-            }
-            LeaderboardPeriod.MONTHLY -> {
-                val now = Calendar.getInstance()
-                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val monthCal = Calendar.getInstance().apply {
-                    timeInMillis = now.timeInMillis
-                    set(Calendar.DAY_OF_MONTH, 1)
-                }
-                var sum = 0L
-                while (!monthCal.after(now)) {
-                    val dStr = sdf.format(monthCal.time)
-                    sum += getFocusSecondsForDate(context, dStr)
-                    monthCal.add(Calendar.DAY_OF_YEAR, 1)
-                }
-                sum
-            }
+        return computePeriodDateKeys(period).sumOf { dateStr ->
+            getFocusSecondsForDate(context, dateStr)
         }
     }
 }
