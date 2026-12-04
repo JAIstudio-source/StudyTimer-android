@@ -61,7 +61,7 @@ object AuthManager {
         userId: String? = null,
         refreshToken: String? = null
     ) {
-        val actualUserId = if (!userId.isNullOrEmpty()) userId else email
+        val actualUserId = userId?.trim()?.takeIf { it.isNotEmpty() }
         val prefs = getPrefs(context)
         
         // Preserve user's custom chosen display name if already set
@@ -136,7 +136,7 @@ object AuthManager {
     }
 
     fun getUserId(context: Context): String? {
-        return getPrefs(context).getString(KEY_USER_ID, null) ?: getUserEmail(context)
+        return getPrefs(context).getString(KEY_USER_ID, null)?.takeIf { it.isNotBlank() }
     }
 
 

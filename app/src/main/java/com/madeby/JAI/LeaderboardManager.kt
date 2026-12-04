@@ -17,7 +17,7 @@ object LeaderboardManager {
     private const val MIN_FETCH_COOLDOWN_MS = 45_000L // 45s cooldown even for forceRefresh
     private const val PROFILE_CACHE_TTL_MS = 1_800_000L // 30 minutes profile cache TTL
     private val userProfileCacheTimestamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    const val MAX_DAILY_LEADERBOARD_SECONDS = 57600 // 16 Hours daily sanity hard cap
+    const val MAX_DAILY_LEADERBOARD_SECONDS = 86400 // 24 Hours physical day limit (>16h is only an admin warning, not capped)
 
     private data class CacheRecord(
         val timestamp: Long,
@@ -385,13 +385,15 @@ object LeaderboardManager {
             return@withContext false
         }
 
+        var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
+
         // Also ensure presence RPC clears live state immediately
         try {
             val presenceUrl = URL("$supabaseUrl/rest/v1/rpc/update_study_presence")
             val pConn = presenceUrl.openConnection() as HttpURLConnection
             pConn.requestMethod = "POST"
             pConn.setRequestProperty("apikey", anonKey)
-            pConn.setRequestProperty("Authorization", "Bearer $anonKey")
+            pConn.setRequestProperty("Authorization", "Bearer $authToken")
             pConn.setRequestProperty("Content-Type", "application/json")
             pConn.connectTimeout = 5000
             pConn.readTimeout = 5000
@@ -417,13 +419,24 @@ object LeaderboardManager {
             val encodedDate = java.net.URLEncoder.encode(todayStr, "UTF-8")
             // Attempt 1: HTTP DELETE on daily_leaderboard for this user & today
             val delUrl = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate")
-            val delConn = delUrl.openConnection() as HttpURLConnection
+            var delConn = delUrl.openConnection() as HttpURLConnection
             delConn.requestMethod = "DELETE"
             delConn.setRequestProperty("apikey", anonKey)
-            delConn.setRequestProperty("Authorization", "Bearer $anonKey")
+            delConn.setRequestProperty("Authorization", "Bearer $authToken")
             delConn.connectTimeout = 6000
             delConn.readTimeout = 6000
-            val delCode = delConn.responseCode
+            var delCode = delConn.responseCode
+            if (delCode == 401 && authToken != anonKey) {
+                delConn.disconnect()
+                authToken = anonKey
+                delConn = delUrl.openConnection() as HttpURLConnection
+                delConn.requestMethod = "DELETE"
+                delConn.setRequestProperty("apikey", anonKey)
+                delConn.setRequestProperty("Authorization", "Bearer $anonKey")
+                delConn.connectTimeout = 6000
+                delConn.readTimeout = 6000
+                delCode = delConn.responseCode
+            }
             if (delCode in 200..299) {
                 clearCache()
                 Log.i(TAG, "Removed today's leaderboard row for user $userId (HTTP $delCode)")
@@ -435,7 +448,7 @@ object LeaderboardManager {
             val patchConn = patchUrl.openConnection() as HttpURLConnection
             patchConn.requestMethod = "PATCH"
             patchConn.setRequestProperty("apikey", anonKey)
-            patchConn.setRequestProperty("Authorization", "Bearer $anonKey")
+            patchConn.setRequestProperty("Authorization", "Bearer $authToken")
             patchConn.setRequestProperty("Content-Type", "application/json")
             patchConn.connectTimeout = 6000
             patchConn.readTimeout = 6000
@@ -598,7 +611,7 @@ object LeaderboardManager {
         val shareLive = isLiveStatusSharingEnabled(context)
         val effectiveSubject = (if (shareLive) subject else "").trim().take(40)
         val effectiveColor = (if (shareLive) color else "#3b82f6").trim().take(10)
-        val clampedDuration = durationSeconds.coerceIn(1, MAX_DAILY_LEADERBOARD_SECONDS) // Max 16 hours hard cap
+        val clampedDuration = durationSeconds.coerceIn(1, MAX_DAILY_LEADERBOARD_SECONDS)
 
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
@@ -613,17 +626,9 @@ object LeaderboardManager {
 
         try {
             val url = URL("$supabaseUrl/rest/v1/rpc/record_study_session_leaderboard")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            conn.doOutput = true
-
+            var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
             val curStreak = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).safeInt("current_streak", 0)
-            val body = JSONObject().apply {
+            val bodyStr = JSONObject().apply {
                 put("p_user_id", userId)
                 put("p_user_name", userName)
                 put("p_avatar_url", avatarUrl)
@@ -633,13 +638,36 @@ object LeaderboardManager {
                 put("p_study_date", targetDateStr)
                 put("p_streak_days", curStreak)
                 put("p_streak", curStreak)
+            }.toString()
+
+            var conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $authToken")
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 8000
+                readTimeout = 8000
+                doOutput = true
+                outputStream.use { os -> os.write(bodyStr.toByteArray(Charsets.UTF_8)) }
             }
 
-            conn.outputStream.use { os ->
-                os.write(body.toString().toByteArray(Charsets.UTF_8))
+            var code = conn.responseCode
+            if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
+                authToken = anonKey
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $anonKey")
+                    setRequestProperty("Content-Type", "application/json")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    doOutput = true
+                    outputStream.use { os -> os.write(bodyStr.toByteArray(Charsets.UTF_8)) }
+                }
+                code = conn.responseCode
             }
-
-            val code = conn.responseCode
+            conn.disconnect()
             if (code in 200..299) {
                 clearCache()
                 Log.i(TAG, "Recorded session of $durationSeconds seconds for $userName ($userId)")
@@ -695,22 +723,14 @@ object LeaderboardManager {
 
         try {
             val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?on_conflict=user_id,study_date")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("Prefer", "resolution=merge-duplicates")
-            conn.connectTimeout = 7000
-            conn.readTimeout = 7000
-            conn.doOutput = true
+            var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
 
             val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")
             }
             val nowIso = isoFmt.format(Date())
 
-            val body = JSONObject().apply {
+            val bodyStr = JSONObject().apply {
                 put("user_id", userId)
                 put("user_name", userName)
                 put("avatar_url", avatarUrl)
@@ -721,13 +741,38 @@ object LeaderboardManager {
                 put("subject_color", effectiveColor)
                 put("last_active_at", nowIso)
                 put("updated_at", nowIso)
+            }.toString()
+
+            var conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $authToken")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                connectTimeout = 7000
+                readTimeout = 7000
+                doOutput = true
+                outputStream.use { os -> os.write(bodyStr.toByteArray(Charsets.UTF_8)) }
             }
 
-            conn.outputStream.use { os ->
-                os.write(body.toString().toByteArray(Charsets.UTF_8))
+            var code = conn.responseCode
+            if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
+                authToken = anonKey
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $anonKey")
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Prefer", "resolution=merge-duplicates")
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    doOutput = true
+                    outputStream.use { os -> os.write(bodyStr.toByteArray(Charsets.UTF_8)) }
+                }
+                code = conn.responseCode
             }
-
-            val code = conn.responseCode
+            conn.disconnect()
             if (code in 200..299) {
                 clearCache()
                 true
@@ -871,14 +916,29 @@ object LeaderboardManager {
             val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
             val encodedDate = java.net.URLEncoder.encode(dateStr, "UTF-8")
             val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate&select=total_seconds&limit=1")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            if (conn.responseCode in 200..299) {
+            var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
+            var conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $authToken")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            var code = conn.responseCode
+            if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $anonKey")
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                code = conn.responseCode
+            }
+            if (code in 200..299) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
                 val arr = org.json.JSONArray(body)
                 if (arr.length() > 0) {
                     arr.getJSONObject(0).optInt("total_seconds", -1).takeIf { it >= 0 }
@@ -886,6 +946,7 @@ object LeaderboardManager {
                     null
                 }
             } else {
+                conn.disconnect()
                 null
             }
         } catch (_: Exception) {
@@ -906,8 +967,9 @@ object LeaderboardManager {
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val localBase = preIncrementLocalRealSecs ?: getRawRealTimerFocusSecondsForDate(context, dateStr)
         val existingBonus = prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L)
-        if (remoteTotalSecs.toLong() > localBase + existingBonus) {
-            val newBonus = (remoteTotalSecs.toLong() - localBase).coerceAtLeast(0L)
+        val cappedRemoteSecs = remoteTotalSecs.coerceIn(0, MAX_DAILY_LEADERBOARD_SECONDS).toLong()
+        if (cappedRemoteSecs > localBase + existingBonus) {
+            val newBonus = (cappedRemoteSecs - localBase).coerceAtLeast(0L)
             prefs.edit().putLong("admin_leaderboard_bonus_secs_$dateStr", newBonus).apply()
         }
     }
@@ -984,7 +1046,7 @@ object LeaderboardManager {
      * Developer-authorized and admin-matched leaderboard additions are included.
      */
     fun getRealTimerFocusSecondsForDate(context: Context, dateStr: String): Long {
-        return getLocalOnlyTimerFocusSecondsForDate(context, dateStr).coerceAtLeast(0L)
+        return getLocalOnlyTimerFocusSecondsForDate(context, dateStr).coerceIn(0L, MAX_DAILY_LEADERBOARD_SECONDS.toLong())
     }
 
     @Volatile private var lastSyncedOfflineDate: String = ""

@@ -151,20 +151,35 @@ object ProfileSyncService {
 
                     val encodedUserId = java.net.URLEncoder.encode(rawUserId, "UTF-8")
                     val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedUserId")
-                    val conn = url.openConnection() as HttpURLConnection
-                    conn.requestMethod = "PATCH"
-                    conn.setRequestProperty("apikey", anonKey)
-                    conn.setRequestProperty("Authorization", "Bearer $anonKey")
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.connectTimeout = 8000
-                    conn.readTimeout = 8000
-                    conn.doOutput = true
-
-                    conn.outputStream.use { os ->
-                        os.write(patchObj.toString().toByteArray(Charsets.UTF_8))
+                    var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
+                    val patchBodyStr = patchObj.toString()
+                    var conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "PATCH"
+                        setRequestProperty("apikey", anonKey)
+                        setRequestProperty("Authorization", "Bearer $authToken")
+                        setRequestProperty("Content-Type", "application/json")
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        doOutput = true
+                        outputStream.use { os -> os.write(patchBodyStr.toByteArray(Charsets.UTF_8)) }
                     }
 
-                    val code = conn.responseCode
+                    var code = conn.responseCode
+                    if (code == 401 && authToken != anonKey) {
+                        conn.disconnect()
+                        conn = (url.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "PATCH"
+                            setRequestProperty("apikey", anonKey)
+                            setRequestProperty("Authorization", "Bearer $anonKey")
+                            setRequestProperty("Content-Type", "application/json")
+                            connectTimeout = 8000
+                            readTimeout = 8000
+                            doOutput = true
+                            outputStream.use { os -> os.write(patchBodyStr.toByteArray(Charsets.UTF_8)) }
+                        }
+                        code = conn.responseCode
+                    }
+                    conn.disconnect()
                     Log.d(TAG, "Profile update PATCH response code: $code")
 
                     // Trigger cloud sync to update prefs_data

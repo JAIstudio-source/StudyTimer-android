@@ -2783,7 +2783,9 @@ object DeveloperToolsHelper {
                 activity.accumulatedStudy > 0L ||
                 activity.currentBreakSeconds > 0L
 
-        if (isTimerActive) {
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val isEditingToday = initialDate == null || initialDate == todayStr
+        if (isTimerActive && isEditingToday) {
             showThemedConfirmDialog(
                 activity = activity,
                 themeCoordinator = themeCoordinator,
@@ -2799,7 +2801,6 @@ object DeveloperToolsHelper {
         }
 
         val dp = { v: Int -> (v * activity.resources.displayMetrics.density).toInt() }
-        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         var targetDateStr = initialDate ?: todayStr
 
         var isFocusCategory = true // true = Study Focus, false = Break Time
@@ -3857,7 +3858,11 @@ object DeveloperToolsHelper {
                 }
 
                 val subName = selectedSubject?.name ?: "General Focus"
-                val syncTag = if (syncLeaderboard) " [Synced to Leaderboard]" else ""
+                val syncTag = when {
+                    syncLeaderboard -> " [Synced to Leaderboard]"
+                    isFocusCategory && actionMode == 0 -> " (Insights & Timeline only)"
+                    else -> ""
+                }
                 val msg = when (actionMode) {
                     0 -> "Added ${enteredMins}m to ${if (isTargetToday) "today's" else targetDateStr} focus ($subName)!$syncTag"
                     1 -> "Deducted ${enteredMins}m from ${if (isTargetToday) "today's" else targetDateStr} focus ($subName)!$syncTag"

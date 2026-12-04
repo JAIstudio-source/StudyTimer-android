@@ -150,4 +150,32 @@ class ManualAndAdminRolloverTest {
         assertEquals(1200L, LeaderboardManager.getRealTimerFocusSecondsForDate(ctx, yesterdayStr))
         assertEquals(420L, LeaderboardManager.getRealTimerFocusSecondsForDate(ctx, todayStr))
     }
+
+    @Test
+    fun authManagerGetUserId_neverFallsBackToEmail() {
+        AuthManager.saveUserSession(ctx, email = "dup@example.com", name = "Dup User", token = "tok", userId = null)
+        assertEquals(null, AuthManager.getUserId(ctx))
+
+        AuthManager.saveUserSession(ctx, email = "dup@example.com", name = "Dup User", token = "tok", userId = "uuid-123")
+        assertEquals("uuid-123", AuthManager.getUserId(ctx))
+    }
+
+    @Test
+    fun reconcileRemoteAdminBonus_allowsAbove16HoursAndCapsAt24Hours() {
+        // 18 hours (64,800s) is preserved without a 16h cap
+        LeaderboardManager.reconcileRemoteAdminBonus(
+            ctx,
+            todayStr,
+            remoteTotalSecs = 64_800
+        )
+        assertEquals(64_800L, LeaderboardManager.getRealTimerFocusSecondsForDate(ctx, todayStr))
+
+        // Above 24 hours (90,000s) is clamped to 86,400s (24h physical day limit)
+        LeaderboardManager.reconcileRemoteAdminBonus(
+            ctx,
+            todayStr,
+            remoteTotalSecs = 90_000
+        )
+        assertEquals(86_400L, LeaderboardManager.getRealTimerFocusSecondsForDate(ctx, todayStr))
+    }
 }
