@@ -302,9 +302,9 @@ object CloudSyncManager {
         try {
             val todayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             var effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
-            val remoteSecs = LeaderboardManager.fetchRemoteDailyTotalSeconds(context, userId, todayKeyFmt)
-            if (remoteSecs != null && remoteSecs > effectiveSecs) {
-                LeaderboardManager.reconcileRemoteAdminBonus(context, todayKeyFmt, remoteSecs)
+            val remote = LeaderboardManager.fetchRemoteDailyTotal(context, userId, todayKeyFmt)
+            if (remote != null && remote.isAdminAdjusted && remote.totalSeconds > effectiveSecs) {
+                LeaderboardManager.reconcileRemoteAdminBonus(context, todayKeyFmt, remote.totalSeconds)
                 effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
             }
 

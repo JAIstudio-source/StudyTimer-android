@@ -178,4 +178,17 @@ class ManualAndAdminRolloverTest {
         )
         assertEquals(86_400L, LeaderboardManager.getRealTimerFocusSecondsForDate(ctx, todayStr))
     }
+
+    @Test
+    fun staleUnclosedStudyingGapOver4Hours_doesNotCreditPhantom4Hours() {
+        val startMs = midnightMs + 3_600_000L // 1 AM
+        val tenHoursLaterMs = startMs + 10L * 3_600_000L // 11 AM (stale unclosed crash)
+        val entries = listOf(
+            TimelineEntry(timestamp = startMs, state = "STUDYING", id = "crashed"),
+            TimelineEntry(timestamp = tenHoursLaterMs, state = "STUDYING", id = "resumed"),
+            TimelineEntry(timestamp = tenHoursLaterMs + 1_800_000L, state = "IDLE", id = "ended") // 30m real session
+        )
+        val parsed = parseDayBlocks(entries)
+        assertEquals(1800L, parsed.sessions.sumOf { it.secs })
+    }
 }

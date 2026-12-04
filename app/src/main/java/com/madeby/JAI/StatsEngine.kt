@@ -764,9 +764,9 @@ internal fun parseDayBlocks(entries: List<TimelineEntry>): ParsedDay {
             "STUDYING", "MANUAL_FOCUS" -> {
                 if (fs != null) {
                     val gapMs = e.timestamp - fs
-                    if (gapMs <= 24L * 3600_000L) {
-                        val effectiveEndMs = if (gapMs > 14400_000L) fs + 14400_000L else e.timestamp
-                        addSplitBlock(sessions, fs, effectiveEndMs, manual = fsManual, subjectId = fsSubId, subjectName = fsSubName, subjectColor = fsSubColor)
+                    // Only credit contiguous STUDYING->STUDYING (e.g. subject switch) within 4h; discard stale unclosed crashes
+                    if (gapMs in 1L..14400_000L) {
+                        addSplitBlock(sessions, fs, e.timestamp, manual = fsManual, subjectId = fsSubId, subjectName = fsSubName, subjectColor = fsSubColor)
                     }
                 }
                 if (bs != null) {

@@ -689,7 +689,8 @@ object LeaderboardManager {
         subject: String = "",
         color: String = "#3b82f6",
         forceOverride: Boolean = false,
-        studyDate: String? = null
+        studyDate: String? = null,
+        isAdminAdjusted: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         if (!AuthManager.isLoggedIn(context)) {
             return@withContext false
@@ -739,6 +740,9 @@ object LeaderboardManager {
                 put("is_studying", effectiveIsStudying)
                 put("current_subject", effectiveSubject)
                 put("subject_color", effectiveColor)
+                if (isAdminAdjusted) {
+                    put("is_admin_adjusted", true)
+                }
                 put("last_active_at", nowIso)
                 put("updated_at", nowIso)
             }.toString()
@@ -904,18 +908,23 @@ object LeaderboardManager {
             .coerceAtLeast(0L)
     }
 
+    data class RemoteDailyTotal(
+        val totalSeconds: Int,
+        val isAdminAdjusted: Boolean
+    )
+
     /**
-     * Fetches the current user's remote total_seconds for [dateStr] from Supabase daily_leaderboard.
-     * Returns null if unavailable or no row exists yet.
+     * Fetches the current user's remote total_seconds and is_admin_adjusted flag for [dateStr]
+     * from Supabase daily_leaderboard. Returns null if unavailable or no row exists yet.
      */
-    fun fetchRemoteDailyTotalSeconds(context: Context, userId: String, dateStr: String): Int? {
+    fun fetchRemoteDailyTotal(context: Context, userId: String, dateStr: String): RemoteDailyTotal? {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank() || userId.isBlank()) return null
         return try {
             val encodedUserId = java.net.URLEncoder.encode(userId, "UTF-8")
             val encodedDate = java.net.URLEncoder.encode(dateStr, "UTF-8")
-            val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate&select=total_seconds&limit=1")
+            val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?user_id=eq.$encodedUserId&study_date=eq.$encodedDate&select=total_seconds,is_admin_adjusted&limit=1")
             var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
             var conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -941,7 +950,16 @@ object LeaderboardManager {
                 conn.disconnect()
                 val arr = org.json.JSONArray(body)
                 if (arr.length() > 0) {
-                    arr.getJSONObject(0).optInt("total_seconds", -1).takeIf { it >= 0 }
+                    val row = arr.getJSONObject(0)
+                    val secs = row.optInt("total_seconds", -1)
+                    if (secs >= 0) {
+                        RemoteDailyTotal(
+                            totalSeconds = secs,
+                            isAdminAdjusted = row.optBoolean("is_admin_adjusted", false)
+                        )
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }
@@ -952,6 +970,14 @@ object LeaderboardManager {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Fetches the current user's remote total_seconds for [dateStr] from Supabase daily_leaderboard.
+     * Returns null if unavailable or no row exists yet.
+     */
+    fun fetchRemoteDailyTotalSeconds(context: Context, userId: String, dateStr: String): Int? {
+        return fetchRemoteDailyTotal(context, userId, dateStr)?.totalSeconds
     }
 
     /**
@@ -1064,9 +1090,9 @@ object LeaderboardManager {
         val userId = AuthManager.getUserId(context)
         var verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
         if (!userId.isNullOrBlank()) {
-            val remoteSecs = fetchRemoteDailyTotalSeconds(context, userId, todayStr)
-            if (remoteSecs != null && remoteSecs > verifiedSecs) {
-                reconcileRemoteAdminBonus(context, todayStr, remoteSecs)
+            val remote = fetchRemoteDailyTotal(context, userId, todayStr)
+            if (remote != null && remote.isAdminAdjusted && remote.totalSeconds > verifiedSecs) {
+                reconcileRemoteAdminBonus(context, todayStr, remote.totalSeconds)
                 verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
             }
         }

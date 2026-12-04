@@ -3852,7 +3852,8 @@ object DeveloperToolsHelper {
                             totalSeconds = targetLeaderboardSecs,
                             studyDate = targetDateStr,
                             subject = subName,
-                            color = subColor
+                            color = subColor,
+                            isAdminAdjusted = syncLeaderboard
                         )
                     }
                 }
