@@ -272,23 +272,6 @@ class TimerService : Service() {
         return START_STICKY
     }
 
-    private var cachedLectureBitmap: android.graphics.Bitmap? = null
-    private var cachedFlameBitmap: android.graphics.Bitmap? = null
-
-    private fun getCachedLargeIconBitmap(isStudying: Boolean): android.graphics.Bitmap? {
-        return if (isStudying) {
-            if (cachedLectureBitmap == null || cachedLectureBitmap?.isRecycled == true) {
-                cachedLectureBitmap = runCatching { android.graphics.BitmapFactory.decodeResource(resources, R.drawable.ic_lecture_logo) }.getOrNull()
-            }
-            cachedLectureBitmap
-        } else {
-            if (cachedFlameBitmap == null || cachedFlameBitmap?.isRecycled == true) {
-                cachedFlameBitmap = runCatching { android.graphics.BitmapFactory.decodeResource(resources, R.drawable.ic_flame) }.getOrNull()
-            }
-            cachedFlameBitmap
-        }
-    }
-
     private fun updateForegroundNotification() {
         if (cachedTogglePendingIntent == null) {
             val toggleIntent = Intent(this, TimerService::class.java).apply {
@@ -313,105 +296,21 @@ class TimerService : Service() {
             )
         }
 
-        val activeSub = try {
-            SubjectTagManager.getSelectedSubject(this)
-        } catch (_: Exception) {
-            null
-        }
-        val subDisplayName = if (activeSub != null && activeSub.name.isNotBlank() && activeSub.id != "general") {
-            activeSub.name.trim()
-        } else {
-            ""
-        }
-
-        val title = when (currentTimerState) {
-            TimerState.STUDYING -> {
-                if (timerMode == "COUNTDOWN" && focusRemainingSecs < 0L) {
-                    if (subDisplayName.isNotEmpty()) "Overtime Focus • $subDisplayName" else "Overtime Focus"
-                } else if (timerMode == "LECTURE" && lectureModeEnabled) {
-                    val lid = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).getString("active_lecture_subject_id", null)
-                    val subName = if (lid != null) SubjectTagManager.resolveSubject(this, lid).name else ""
-                    if (subName.isNotBlank()) "Class: $subName" else "Class in Session"
-                } else {
-                    if (subDisplayName.isNotEmpty()) subDisplayName else getString(R.string.notif_title_studying)
-                }
-            }
-            TimerState.BREAK -> {
-                if (subDisplayName.isNotEmpty()) "Break • $subDisplayName" else getString(R.string.notif_title_break)
-            }
-            TimerState.PAUSED -> {
-                if (subDisplayName.isNotEmpty()) "Paused • $subDisplayName" else getString(R.string.notif_title_paused)
-            }
-            TimerState.LECTURE_ENDED -> "Class Ended"
-            TimerState.IDLE -> "Class Schedule Ready"
-        }
-        val content = when (currentTimerState) {
-            TimerState.IDLE -> "Waiting for next scheduled class..."
-            TimerState.LECTURE_ENDED -> "Tap to take a break or extend your session"
-            else -> {
-                val isCountdownMode = timerMode == "COUNTDOWN" || (timerMode == "LECTURE" && lectureModeEnabled)
-                if (currentTimerState == TimerState.STUDYING) {
-                    if (isCountdownMode) {
-                        if (focusRemainingSecs < 0L) {
-                            "+${formatTime(-focusRemainingSecs)} Overtime • Break: ${formatTime(currentBreakSeconds)}"
-                        } else {
-                            getString(R.string.notif_content_countdown, formatTime(focusRemainingSecs), formatTime(currentBreakSeconds))
-                        }
-                    } else {
-                        getString(R.string.notif_content_stopwatch, formatTime(accumulatedStudy), formatTime(currentBreakSeconds))
-                    }
-                } else if (currentTimerState == TimerState.BREAK) {
-                    if (timerMode == "COUNTDOWN" && breakRemainingSecs > 0L) {
-                        getString(R.string.notif_content_break_countdown, formatTime(breakRemainingSecs), formatTime(accumulatedStudy))
-                    } else {
-                        getString(R.string.notif_content_break_stopwatch, formatTime(currentBreakSeconds), formatTime(accumulatedStudy))
-                    }
-                } else {
-                    if (isCountdownMode) {
-                        if (focusRemainingSecs < 0L) {
-                            "+${formatTime(-focusRemainingSecs)} Overtime • Break: ${formatTime(currentBreakSeconds)}"
-                        } else {
-                            getString(R.string.notif_content_countdown, formatTime(focusRemainingSecs), formatTime(currentBreakSeconds))
-                        }
-                    } else {
-                        getString(R.string.notif_content_stopwatch, formatTime(accumulatedStudy), formatTime(currentBreakSeconds))
-                    }
-                }
-            }
-        }
-        val actionText = when (currentTimerState) {
-            TimerState.STUDYING -> getString(R.string.notif_action_switch_to_break)
-            TimerState.BREAK -> getString(R.string.notif_action_resume_focus)
-            else -> getString(R.string.notif_action_resume)
-        }
-
-        val sharedPrefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-        val primaryColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sharedPrefs.getBoolean("dynamic_color", false)) {
-            getColor(android.R.color.system_accent1_500)
-        } else {
-            sharedPrefs.safeInt("customPrimary", 0xFFA78BFA.toInt())
-        }
-
-        val largeIconBm = getCachedLargeIconBitmap(currentTimerState == TimerState.STUDYING)
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(content)
-            .setSmallIcon(R.drawable.ic_small_app_logo)
-            .apply {
-                if (largeIconBm != null) setLargeIcon(largeIconBm)
-            }
-            .setOngoing(true)
-            .setContentIntent(cachedOpenAppPendingIntent)
-            .setColor(primaryColor)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-
-        if (currentTimerState != TimerState.IDLE) {
-            builder.addAction(android.R.drawable.ic_media_next, actionText, cachedTogglePendingIntent)
-            builder.addAction(R.drawable.ic_clock, getString(R.string.notif_action_end_session), cachedStopPendingIntent)
-        }
-
-        val notification = builder.build()
+        val notification = TimerNotificationHelper.buildForegroundNotification(
+            context = this,
+            channelId = CHANNEL_ID,
+            currentTimerState = currentTimerState,
+            timerMode = timerMode,
+            lectureModeEnabled = lectureModeEnabled,
+            focusRemainingSecs = focusRemainingSecs,
+            breakRemainingSecs = breakRemainingSecs,
+            accumulatedStudy = accumulatedStudy,
+            currentBreakSeconds = currentBreakSeconds,
+            openAppPendingIntent = cachedOpenAppPendingIntent,
+            togglePendingIntent = cachedTogglePendingIntent,
+            stopPendingIntent = cachedStopPendingIntent,
+            formatTime = ::formatTime
+        )
 
         if (foregroundStarted) {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, notification)
@@ -1542,25 +1441,21 @@ class TimerService : Service() {
         val prevFocus = sp.getLong("${prevDayStr}_focus_total", 0L)
         val prevBreak = sp.getLong("${prevDayStr}_break_total", 0L)
 
-        val preMidnightGap = if (lastTimestamp > 0L && lastTimestamp < midnightSecs) {
-            (midnightSecs - lastTimestamp).coerceIn(0L, MAX_ACCEPTABLE_GAP_SECS)
-        } else 0L
-
-        val studyForPrevDay = if (currentTimerState == TimerState.STUDYING) {
-            accumulatedStudy + preMidnightGap
-        } else {
-            accumulatedStudy
-        }
-        val breakForPrevDay = if (currentTimerState == TimerState.BREAK) {
-            currentBreakSeconds + preMidnightGap
-        } else {
-            currentBreakSeconds
-        }
+        val rollover = MidnightRolloverCalculator.computeRollover(
+            timerState = currentTimerState,
+            accumulatedStudy = accumulatedStudy,
+            currentBreakSeconds = currentBreakSeconds,
+            lastTimestamp = lastTimestamp,
+            lastLeaderboardSyncStudySecs = lastLeaderboardSyncStudySecs,
+            nowSecs = now,
+            midnightSecs = midnightSecs,
+            maxAcceptableGapSecs = MAX_ACCEPTABLE_GAP_SECS
+        )
 
         // 1. Commit pre-midnight time to previous day's record
         sp.edit()
-            .putLong("${prevDayStr}_focus_total", prevFocus + studyForPrevDay)
-            .putLong("${prevDayStr}_break_total", prevBreak + breakForPrevDay)
+            .putLong("${prevDayStr}_focus_total", prevFocus + rollover.studyForPrevDay)
+            .putLong("${prevDayStr}_break_total", prevBreak + rollover.breakForPrevDay)
             .apply()
 
         // 2. Terminate previous day's timeline session block at 23:59:59.999
@@ -1587,16 +1482,14 @@ class TimerService : Service() {
         }
 
         // 4. Sync previous day's remaining study chunk to Leaderboard
-        if (studyForPrevDay > lastLeaderboardSyncStudySecs) {
-            val chunk = (studyForPrevDay - lastLeaderboardSyncStudySecs).toInt().coerceIn(0, MAX_ACCEPTABLE_GAP_SECS.toInt())
+        if (rollover.leaderboardChunk > 0) {
             TimerSessionSyncHelper.syncProgress(
-                this, serviceScope, chunk, isStudying = false, currentSub.name, currentSub.colorHex, studyDate = prevDayStr
+                this, serviceScope, rollover.leaderboardChunk, isStudying = false, currentSub.name, currentSub.colorHex, studyDate = prevDayStr
             )
         }
 
         // 5. Post-midnight remainder (time elapsed on the new day so far)
-        val postMidnightGap = if (now > midnightSecs) (now - midnightSecs).coerceIn(0L, MAX_ACCEPTABLE_GAP_SECS) else 0L
-        val rolloverGap = preMidnightGap + postMidnightGap
+        val rolloverGap = rollover.rolloverGap
         if (rolloverGap > 0L) {
             if (currentTimerState == TimerState.STUDYING) {
                 continuousStudySecs += rolloverGap
@@ -1620,8 +1513,8 @@ class TimerService : Service() {
             }
         }
 
-        accumulatedStudy = if (currentTimerState == TimerState.STUDYING) postMidnightGap else 0L
-        currentBreakSeconds = if (currentTimerState == TimerState.BREAK) postMidnightGap else 0L
+        accumulatedStudy = rollover.newAccumulatedStudy
+        currentBreakSeconds = rollover.newBreakSeconds
         lastLeaderboardSyncStudySecs = 0L
         lastPeriodicCloudSyncStudySecs = 0L
         lastTimestamp = now

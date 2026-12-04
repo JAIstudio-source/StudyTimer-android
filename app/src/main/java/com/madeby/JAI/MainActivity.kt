@@ -576,7 +576,7 @@ class MainActivity : AppCompatActivity() {
     private var lastNavRightInset = 0
     private var lastNavLeftInset = 0
     private var lastIsThreeButtonNav = false
-    private var lastFullscreenToggleTime = 0L
+    private val fullscreenHelper by lazy { MainFullscreenHelper(this) }
 
     internal fun isLandscapeMode(): Boolean {
         if (lastConfigOrientation == Configuration.ORIENTATION_LANDSCAPE) return true
@@ -588,7 +588,7 @@ class MainActivity : AppCompatActivity() {
         return dm.widthPixels > dm.heightPixels
     }
     private var lastActionTriggerTime = 0L
-    private var isZenModeActive = false
+    internal var isZenModeActive = false
     private var isNavigatingBack = false
     internal val appPrefs by lazy { getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE) }
 
@@ -776,40 +776,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    internal fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-    internal fun dp(value: Float): Int = (value * resources.displayMetrics.density).toInt()
-    internal fun dpF(value: Float): Float = value * resources.displayMetrics.density
+    internal fun dp(value: Int): Int = UiStyleUtils.dp(this, value)
+    internal fun dp(value: Float): Int = UiStyleUtils.dp(this, value)
+    internal fun dpF(value: Float): Float = UiStyleUtils.dpF(this, value)
 
-    internal fun lightenColor(color: Int, amount: Float): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        hsv[2] = (hsv[2] + (1f - hsv[2]) * amount).coerceIn(0f, 1f)
-        hsv[1] = (hsv[1] * (1f - amount * 0.45f)).coerceIn(0f, 1f)
-        return Color.HSVToColor(hsv)
-    }
+    internal fun lightenColor(color: Int, amount: Float): Int = UiStyleUtils.lightenColor(color, amount)
 
-    internal fun tintedColor(color: Int, alpha: Int): Int {
-        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
-    }
+    internal fun tintedColor(color: Int, alpha: Int): Int = UiStyleUtils.tintedColor(color, alpha)
 
-    internal fun darkenColor(color: Int, amount: Float): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(color, hsv)
-        hsv[2] = (hsv[2] * (1f - amount)).coerceIn(0f, 1f)
-        return Color.HSVToColor(hsv)
-    }
+    internal fun darkenColor(color: Int, amount: Float): Int = UiStyleUtils.darkenColor(color, amount)
 
-    internal fun rippleBackground(color: Int): android.graphics.drawable.Drawable {
-        if (themeCoordinator.isBubbleStyle()) {
-            return themeCoordinator.createButtonBackground(color)
-        }
-        val shape = themeCoordinator.createGlowGradient(color, 80f)
-        return android.graphics.drawable.RippleDrawable(
-            android.content.res.ColorStateList.valueOf(Color.argb(90, 255, 255, 255)),
-            shape,
-            shape
-        )
-    }
+    internal fun rippleBackground(color: Int): android.graphics.drawable.Drawable =
+        UiStyleUtils.rippleBackground(themeCoordinator, color)
 
     internal fun outlinedButtonBackground(): android.graphics.drawable.Drawable {
         val density = resources.displayMetrics.density
@@ -883,7 +861,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun pauseButtonVisibility(): Int {
+    internal fun pauseButtonVisibility(): Int {
         val showPause = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).getBoolean("show_pause_button", true)
         return if (showPause) View.VISIBLE else View.GONE
     }
@@ -1871,16 +1849,8 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    internal fun createSectionLabel(title: String): TextView {
-        return TextView(this).apply {
-            text = title
-            setTextColor(themeCoordinator.primaryColor)
-            textSize = 14f
-            letterSpacing = 0.15f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(dp(6), dp(16), 0, dp(8))
-        }
-    }
+    internal fun createSectionLabel(title: String): TextView =
+        UiStyleUtils.createSectionLabel(this, title, themeCoordinator.primaryColor)
 
     internal fun createSettingsCard(): LinearLayout {
         return LinearLayout(this).apply {
@@ -2333,12 +2303,8 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
-    internal fun createDivider(): View {
-        return View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply { setMargins(28, 0, 28, 0) }
-            setBackgroundColor(tintedColor(themeCoordinator.textColor, 22))
-        }
-    }
+    internal fun createDivider(): View =
+        UiStyleUtils.createDivider(this, UiStyleUtils.tintedColor(themeCoordinator.textColor, 22))
 
     internal fun refreshSettingsPanelPreservingScroll() {
         pendingSettingsScrollY = settingsScrollViewRef?.scrollY ?: 0
@@ -2586,303 +2552,9 @@ class MainActivity : AppCompatActivity() {
 
     private var statsLiveTickCounter = 0
 
-    internal fun updateStatsLiveViews() {
-        if (currentPanel != AppPanel.STATS && currentPanel != AppPanel.PLANNER) return
-        val statsContainer = panelContainer
-        val snap = computeStatsSnapshot()
-        val todayStr = cachedTodayStr.ifEmpty { dateKeyFmt.format(Date()) }
+    private val statsLiveUpdater by lazy { MainStatsLiveUpdater(this) }
 
-        if (currentPanel == AppPanel.PLANNER || currentStatsTab == AppStatsTab.PLANNER) {
-                val dailySubjectDurations = SubjectTagManager.getSubjectDurationsForDate(this, todayStr)
-                val dailyGoalDurations = PlannerHistoryManager.getDailyGoalDurations(this, todayStr)
-                val dailySubTopicDurations = mutableMapOf<String, Map<String, Long>>()
-                val goalsJson = appPrefs.getString("session_goals_json", "[]") ?: "[]"
-                val goalsList = loadSessionGoalsFromJson(goalsJson)
-                val todayCal = Calendar.getInstance()
-                val scheduledTodayGoals = goalsList.filter { PlannerHistoryManager.isGoalScheduledOnDay(it.scheduledDays, todayCal) }
-
-                for (g in scheduledTodayGoals) {
-                    val subId = g.subjectId
-                    if (!subId.isNullOrBlank() && subId != "all" && !dailySubTopicDurations.containsKey(subId)) {
-                        dailySubTopicDurations[subId] = SubjectTagManager.getDailySubTopicDurations(this, subId, todayStr)
-                    }
-                }
-                val progressMap = PlannerHistoryManager.calculateGoalProgress(
-                    scheduledTodayGoals, snap.todayFocus, dailySubjectDurations, dailyGoalDurations, dailySubTopicDurations
-                )
-
-                val trulyAchievedIds = mutableSetOf<String>()
-                for (goal in scheduledTodayGoals) {
-                    val prog = progressMap[goal.id]
-                    val targetMins = goal.targetMinutes
-                    val actualMins = prog?.actualMinutes ?: 0
-                    if (goal.completed || (targetMins > 0 && actualMins >= targetMins)) {
-                        trulyAchievedIds.add(goal.id)
-                    }
-                }
-                val completedCount = scheduledTodayGoals.count { trulyAchievedIds.contains(it.id) }
-                val totalCount = scheduledTodayGoals.size
-                val progressPct = if (totalCount > 0) (completedCount * 100) / totalCount else 0
-
-                val (plannerPrimary, _) = resolvePlannerColors()
-                val isGoalReached = progressPct >= 100 && totalCount > 0
-                val lineProgressColor = if (isGoalReached) 0xFF43D36E.toInt() else plannerPrimary
-
-                (statsContainer.findViewWithTag<TextView>("planner_completed_text"))?.let {
-                    it.text = "$completedCount of $totalCount completed"
-                }
-                (statsContainer.findViewWithTag<TextView>("planner_pct_text"))?.let {
-                    it.text = "$progressPct%"
-                    it.setTextColor(lineProgressColor)
-                }
-                (statsContainer.findViewWithTag<ProgressBar>("planner_progress_bar"))?.let {
-                    it.progress = progressPct
-                    it.progressTintList = android.content.res.ColorStateList.valueOf(lineProgressColor)
-                }
-
-                val activeCount = (totalCount - completedCount).coerceAtLeast(0)
-                (statsContainer.findViewWithTag<TextView>("filter_tab_ALL"))?.text = "All ($totalCount)"
-                (statsContainer.findViewWithTag<TextView>("filter_tab_ACTIVE"))?.text = "Remaining ($activeCount)"
-                (statsContainer.findViewWithTag<TextView>("filter_tab_DONE"))?.text = "Done ($completedCount)"
-
-                val greenColor = 0xFF22C55E.toInt()
-                val greyColor = if (themeCoordinator.isDarkMode()) 0xFF94A3B8.toInt() else 0xFF64748B.toInt()
-                val greyBgColor = if (themeCoordinator.isDarkMode()) 0xFF475569.toInt() else 0xFF64748B.toInt()
-                val redColor = 0xFFEF4444.toInt()
-
-                for (goal in goalsList) {
-                    val isScheduledToday = PlannerHistoryManager.isGoalScheduledOnDay(goal.scheduledDays, todayCal)
-                    val targetMins = goal.targetMinutes
-                    val prog = progressMap[goal.id]
-                    val actualMins = prog?.actualMinutes ?: 0
-
-                    if (!isScheduledToday) {
-                        (statsContainer.findViewWithTag<TextView>("goal_chip_${goal.id}"))?.let { chip ->
-                            val shouldShow = targetMins > 0
-                            chip.visibility = if (shouldShow) View.VISIBLE else View.GONE
-                            chip.text = if (targetMins > 0) "${targetMins}m" else ""
-                            chip.setTextColor(tintedColor(themeCoordinator.textColor, 70))
-                            chip.background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 25), 8f)
-                        }
-                        (statsContainer.findViewWithTag<TextView>("goal_check_${goal.id}"))?.let { checkBtn ->
-                            checkBtn.text = "—"
-                            checkBtn.textSize = 12f
-                            checkBtn.setTextColor(tintedColor(themeCoordinator.textColor, 80))
-                            checkBtn.background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(Color.TRANSPARENT)
-                                setStroke(dp(1.8f), tintedColor(themeCoordinator.textColor, 70))
-                            }
-                        }
-                        (statsContainer.findViewWithTag<View>("goal_action_${goal.id}"))?.let { actionCta ->
-                            actionCta.visibility = View.GONE
-                        }
-                        (statsContainer.findViewWithTag<TextView>("goal_title_${goal.id}"))?.let { titleTv ->
-                            titleTv.setTextColor(themeCoordinator.textColor)
-                            titleTv.paintFlags = titleTv.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                        }
-                    } else if (targetMins > 0) {
-                        val isDone = actualMins >= targetMins
-                        val remainingMins = (targetMins - actualMins).coerceAtLeast(0)
-                        val remText = if (actualMins > 0) "${actualMins}/${targetMins}m · ${remainingMins}m left" else "${remainingMins}m left"
-                        val isChecked = isDone || goal.completed
-                        val isGreyMark = goal.completed && !isDone
-                        val progressText = if (isDone) "${actualMins}/${targetMins}m" else remText
-
-                        val chipColor = when {
-                            isDone -> greenColor
-                            goal.completed -> greyColor
-                            else -> plannerPrimary
-                        }
-                        val checkBadgeColor = when {
-                            isDone -> greenColor
-                            goal.completed -> greyBgColor
-                            else -> Color.TRANSPARENT
-                        }
-                        val strokeColor = when {
-                            isDone -> greenColor
-                            goal.completed -> greyBgColor
-                            else -> plannerPrimary
-                        }
-
-                        (statsContainer.findViewWithTag<TextView>("goal_chip_${goal.id}"))?.let { chip ->
-                            val shouldShow = if (isChecked) true else (targetMins > 0 || actualMins > 0)
-                            chip.visibility = if (shouldShow) View.VISIBLE else View.GONE
-                            chip.text = progressText
-                            chip.setTextColor(chipColor)
-                            chip.background = themeCoordinator.createGlassChip(tintedColor(chipColor, 50), 8f)
-                        }
-
-                        (statsContainer.findViewWithTag<TextView>("goal_check_${goal.id}"))?.let { checkBtn ->
-                            val symbol = if (isChecked) "✓" else ""
-                            checkBtn.text = symbol
-                            checkBtn.textSize = 12f
-                            checkBtn.setTextColor(Color.WHITE)
-                            checkBtn.background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(checkBadgeColor)
-                                setStroke(dp(1.8f), strokeColor)
-                            }
-                        }
-
-                        (statsContainer.findViewWithTag<TextView>("goal_title_${goal.id}"))?.let { titleTv ->
-                            titleTv.setTextColor(if (isChecked) tintedColor(themeCoordinator.textColor, 120) else themeCoordinator.textColor)
-                            if (isChecked) {
-                                titleTv.paintFlags = titleTv.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-                            } else {
-                                titleTv.paintFlags = titleTv.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                            }
-                        }
-
-                        (statsContainer.findViewWithTag<View>("goal_action_${goal.id}"))?.let { actionCta ->
-                            actionCta.visibility = if (!isChecked) View.VISIBLE else View.GONE
-                        }
-
-                        (statsContainer.findViewWithTag<ProgressBar>("goal_minibar_${goal.id}"))?.let { bar ->
-                            val pct = ((actualMins * 100) / targetMins).coerceIn(0, 100)
-                            bar.progress = pct
-                            val barColor = when {
-                                isDone -> greenColor
-                                goal.completed -> greyColor
-                                else -> plannerPrimary
-                            }
-                            bar.progressTintList = android.content.res.ColorStateList.valueOf(barColor)
-                        }
-                    } else {
-                        val isChecked = goal.completed
-                        val progressText = if (isChecked) "Done" else ""
-                        val chipColor = if (isChecked) greenColor else plannerPrimary
-
-                        (statsContainer.findViewWithTag<TextView>("goal_chip_${goal.id}"))?.let { chip ->
-                            chip.visibility = if (isChecked) View.VISIBLE else View.GONE
-                            chip.text = progressText
-                            chip.setTextColor(chipColor)
-                            chip.background = themeCoordinator.createGlassChip(tintedColor(chipColor, 50), 8f)
-                        }
-
-                        (statsContainer.findViewWithTag<TextView>("goal_check_${goal.id}"))?.let { checkBtn ->
-                            checkBtn.text = if (isChecked) "✓" else ""
-                            checkBtn.textSize = 12f
-                            checkBtn.setTextColor(Color.WHITE)
-                            val checkColor = if (isChecked) chipColor else Color.TRANSPARENT
-                            val strokeColor = if (isChecked) chipColor else plannerPrimary
-                            checkBtn.background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(checkColor)
-                                setStroke(dp(1.8f), strokeColor)
-                            }
-                        }
-
-                        (statsContainer.findViewWithTag<TextView>("goal_title_${goal.id}"))?.let { titleTv ->
-                            titleTv.setTextColor(if (isChecked) tintedColor(themeCoordinator.textColor, 120) else themeCoordinator.textColor)
-                            if (isChecked) {
-                                titleTv.paintFlags = titleTv.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-                            } else {
-                                titleTv.paintFlags = titleTv.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                            }
-                        }
-
-                        (statsContainer.findViewWithTag<View>("goal_action_${goal.id}"))?.let { actionCta ->
-                            actionCta.visibility = if (!isChecked) View.VISIBLE else View.GONE
-                        }
-                    }
-                }
-            }
-        if (currentPanel == AppPanel.STATS && currentStatsTab == AppStatsTab.OVERVIEW) {
-                val todayFocus = FocusTimeProvider.getTodayFocusSeconds(this)
-                val todayH = todayFocus / 3600
-                val todayM = (todayFocus % 3600) / 60
-                val todayBH = snap.todayBreak / 3600
-                val todayBM = (snap.todayBreak % 3600) / 60
-                val heroGoalSecs = snap.heroGoalSecs
-                val heroGoalPctRaw = if (heroGoalSecs > 0) todayFocus.toFloat() / heroGoalSecs.toFloat() * 100f else 0f
-                val goalReached = todayFocus >= heroGoalSecs && heroGoalSecs > 0
-
-                (statsContainer.findViewWithTag<TextView>("overview_today_focus_time"))?.let {
-                    it.text = getString(R.string.duration_h_m, todayH, todayM)
-                }
-                (statsContainer.findViewWithTag<TextView>("overview_target_subtext"))?.let {
-                    it.text = "Target: ${formatGoalLabel(heroGoalSecs)} · ${(heroGoalPctRaw).toInt()}% completed"
-                }
-                (statsContainer.findViewWithTag<TextView>("overview_ring_center_text"))?.let {
-                    it.text = if (goalReached) "✓" else "${heroGoalPctRaw.toInt()}%"
-                }
-                val remainingSecs = (heroGoalSecs - todayFocus).coerceAtLeast(0L)
-                val overSecs = (todayFocus - heroGoalSecs).coerceAtLeast(0L)
-                val overM = overSecs / 60L
-                val remainingLabel = when {
-                    goalReached && overM > 0L -> "+${formatGoalLabel(overSecs)} over goal"
-                    goalReached -> "Goal Reached!"
-                    else -> "${formatGoalLabel(remainingSecs)} left"
-                }
-                (statsContainer.findViewWithTag<TextView>("overview_remaining_badge"))?.let {
-                    it.text = remainingLabel
-                }
-                val breakLabel = if (todayBH > 0) "${todayBH}h ${todayBM}m break" else "${todayBM}m break"
-                (statsContainer.findViewWithTag<TextView>("overview_break_badge"))?.let {
-                    it.text = breakLabel
-                }
-                (statsContainer.findViewWithTag<SubjectPieChartView>("overview_pie_chart"))?.let { pieChart ->
-                    if (StatsPanelBuilder.activePiePeriod == SubjectTagManager.SubjectStatsPeriod.TODAY) {
-                        val (allDaySessions, _) = dayBlocks(todayStr)
-                        val hasLive = allDaySessions.any { it.running }
-                        val map = LinkedHashMap<String, Pair<SubjectTag, Long>>()
-                        for (s in allDaySessions) {
-                            val subId = s.subjectId ?: "general"
-                            val subj = SubjectTagManager.resolveSubject(this, subId, s.subjectName, s.subjectColor)
-                            val currentSecs = map[subj.id]?.second ?: 0L
-                            map[subj.id] = subj to (currentSecs + s.secs)
-                        }
-                        if (map.isEmpty()) {
-                            val legacy = SubjectTagManager.getSubjectDurationsForDate(this, todayStr)
-                            for ((subId, secs) in legacy) {
-                                val subj = SubjectTagManager.resolveSubject(this, subId)
-                                val currentSecs = map[subj.id]?.second ?: 0L
-                                map[subj.id] = subj to (currentSecs + secs)
-                            }
-                        }
-                        val isRunning = (currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.PAUSED)
-                        val todayFocusSecs = FocusTimeProvider.getTodayFocusSeconds(this)
-                        val sumRecorded = map.values.sumOf { it.second }
-                        if (todayFocusSecs > sumRecorded) {
-                            val diff = todayFocusSecs - sumRecorded
-                            if (isRunning) {
-                                val activeSub = SubjectTagManager.getSelectedSubject(this)
-                                val currentSecs = map[activeSub.id]?.second ?: 0L
-                                map[activeSub.id] = activeSub to (currentSecs + diff)
-                            } else if (map.isNotEmpty()) {
-                                val targetSub = map.values.maxByOrNull { it.second }?.first ?: SubjectTagManager.resolveSubject(this, "general", "General Study", "#6366F1")
-                                val curr = map[targetSub.id]?.second ?: 0L
-                                map[targetSub.id] = targetSub to (curr + diff)
-                            } else {
-                                val genSub = SubjectTagManager.resolveSubject(this, "general", "General Study", "#6366F1")
-                                map[genSub.id] = genSub to diff
-                            }
-                        }
-                        val sortedSubjects = map.values.filter { it.second > 0L }.sortedByDescending { it.second }
-                        if (sortedSubjects.isNotEmpty()) {
-                            val slicesList = ArrayList<SubjectPieChartView.PieSlice>()
-                            for ((subj, secs) in sortedSubjects) {
-                                slicesList.add(SubjectPieChartView.PieSlice(subj.name, "", secs.toDouble(), subj.colorHex))
-                            }
-                            pieChart.setData(slicesList, preserveSelection = true)
-                        }
-                    }
-                }
-        }
-        if (currentPanel == AppPanel.STATS && currentStatsTab == AppStatsTab.TIMELINE) {
-            val exams = ExamCountdownManager.getExams(this)
-            for (exam in exams) {
-                val breakdown = ExamCountdownManager.getCountdownBreakdown(exam.targetTimestampMs)
-                (statsContainer.findViewWithTag<TextView>("exam_main_countdown_${exam.id}"))?.let {
-                    it.text = breakdown.mainHeadline
-                }
-                (statsContainer.findViewWithTag<TextView>("exam_sub_countdown_${exam.id}"))?.let {
-                    it.text = if (breakdown.readableSubtitle.isNotBlank()) breakdown.readableSubtitle else "Scheduled event"
-                }
-            }
-        }
-    }
+    internal fun updateStatsLiveViews() = statsLiveUpdater.updateStatsLiveViews()
 
 
     private fun updatePauseBlink() {
@@ -3020,7 +2692,7 @@ class MainActivity : AppCompatActivity() {
 
     internal fun showBreakDurationDialog() = BreakAndLectureDialogHelper(this).showBreakDurationDialog()
 
-    private fun updateTimerRing(showCountdown: Boolean, animate: Boolean = true) {
+    internal fun updateTimerRing(showCountdown: Boolean, animate: Boolean = true) {
         if (!::timerRing.isInitialized) return
         val shouldShowCountdownRing = (timerMode == "COUNTDOWN") && !isLandscapeMode()
         timerRing.visibility = if (shouldShowCountdownRing) View.VISIBLE else View.GONE
@@ -3289,410 +2961,14 @@ class MainActivity : AppCompatActivity() {
 
 
 
-    internal fun updateVisualStyles() {
-        val isLandscapeOrientation = isLandscapeMode()
-        val isPomoWhite = isPomodoroPureWhiteActive()
-        if (currentPanel == AppPanel.FOCUS) {
-            if (isPomoWhite) {
-                rootLayout.setBackgroundColor(0xFFFFFFFF.toInt())
-            } else {
-                rootLayout.background = themeCoordinator.createBackgroundDrawable()
-            }
-        }
+    private val themeStylingHelper by lazy { MainThemeStylingHelper(this) }
 
-        if (::studyBottomNavBar.isInitialized) {
-            if (isLandscapeOrientation) {
-                studyBottomNavBar.animate().cancel()
-                studyBottomNavBar.visibility = View.GONE
-            } else {
-                studyBottomNavBar.applyTheme(themeCoordinator)
-                studyBottomNavBar.setStudyingDim(currentTimerState == TimerState.STUDYING)
-                val shouldHide = (currentPanel == AppPanel.SETTINGS || currentPanel == AppPanel.HEATMAP || isPortraitFullscreenActive)
-                studyBottomNavBar.visibility = if (shouldHide) View.GONE else View.VISIBLE
-            }
-        }
+    internal fun hasActionButtons() = ::mainBtn.isInitialized && ::pauseBtn.isInitialized && ::stopBtn.isInitialized
+    internal fun hasStatusBadge() = ::statusBadge.isInitialized
 
-        // Mode switch pill is only visible when no timer is running
-        panelContainer.findViewWithTag<View>("mode_pill")?.let { pill ->
-            pill.visibility = if (currentTimerState == TimerState.IDLE) View.VISIBLE else View.GONE
-        }
+    internal fun updateVisualStyles() = themeStylingHelper.updateVisualStyles()
 
-        val selectedTf = FontStyleManager.getTypeface(this)
-        val selectedBoldTf = FontStyleManager.getBoldTypeface(this)
-        if (::studyTimerDisplay.isInitialized) {
-            studyTimerDisplay.typeface = selectedTf
-        }
-        if (::breakTimerDisplay.isInitialized) {
-            breakTimerDisplay.typeface = selectedTf
-        }
-        if (::mainBtn.isInitialized) mainBtn.typeface = selectedBoldTf
-        if (::pauseBtn.isInitialized) pauseBtn.typeface = selectedBoldTf
-        if (::stopBtn.isInitialized) stopBtn.typeface = selectedBoldTf
-        if (::statusBadge.isInitialized) statusBadge.typeface = selectedBoldTf
-        FontStyleManager.applyRecursively(panelContainer)
-
-        val isWallpaperActive = WallpaperManager.getWallpaperType(this) != "NONE"
-        val isBrightUnderTimer = WallpaperManager.isBackgroundUnderTimerBright(this)
-        val isBrightSurface = if (isWallpaperActive) isBrightUnderTimer else (isPomoWhite || !themeCoordinator.isDarkMode())
-
-        val timerColor = if (isBrightSurface) {
-            0xFF0F172A.toInt() // High-contrast dark slate for bright backgrounds
-        } else {
-            0xFFFFFFFF.toInt() // Crisp pure white for dark backgrounds
-        }
-
-        val dynamicBtnTextColor = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
-
-        val landscapePrimaryBtnTextColor = if (isBrightSurface) 0xFFFFFFFF.toInt() else 0xFF0F172A.toInt()
-        val getLandscapePrimaryBtnDrawable = {
-            val fill = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
-            val ripple = if (isBrightSurface) 0x33FFFFFF.toInt() else 0x33000000.toInt()
-            val shape = GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                setColor(fill)
-            }
-            android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(ripple),
-                shape,
-                null
-            )
-        }
-
-        val mainBtnTextColor = if (isPomoWhite) {
-            0xFFFFFFFF.toInt()
-        } else {
-            ThemeCoordinator.getContrastColor(themeCoordinator.primaryColor)
-        }
-
-        if (::studyTimerDisplay.isInitialized) {
-            studyTimerDisplay.setShadowLayer(0f, 0f, 0f, 0)
-        }
-
-        val applyStatusBadgePill: (String, Int?, Int?) -> Unit = { textValue, customTextColor, customBorderColor ->
-            statusBadge.text = textValue
-            if (isBrightSurface) {
-                statusBadge.setTextColor(customTextColor ?: 0xFF0F172A.toInt())
-                statusBadge.background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(0x140F172A.toInt())
-                    setStroke(dp(1), customBorderColor ?: 0x260F172A.toInt())
-                }
-            } else {
-                statusBadge.setTextColor(customTextColor ?: 0xFFFFFFFF.toInt())
-                statusBadge.background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(0x1FFFFFFF.toInt())
-                    setStroke(dp(1), customBorderColor ?: 0x33FFFFFF.toInt())
-                }
-            }
-        }
-
-        when (currentTimerState) {
-            TimerState.IDLE -> {
-                applyStatusBadgePill(getString(R.string.ready_to_track), null, null)
-                studyTimerDisplay.setTextColor(timerColor)
-                if (!isZenModeActive) breakTimerDisplay.visibility = View.GONE
-                if (timerMode == "COUNTDOWN") {
-                    pauseBtn.visibility = View.VISIBLE
-                    pauseBtn.text = "Start"
-                    if (isLandscapeOrientation) {
-                        pauseBtn.setTextColor(landscapePrimaryBtnTextColor)
-                        pauseBtn.background = getLandscapePrimaryBtnDrawable()
-                    } else if (isPomoWhite) {
-                        pauseBtn.setTextColor(0xFFFFFFFF.toInt())
-                        pauseBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                            cornerRadius = dp(20).toFloat()
-                            setColor(0xFF000000.toInt())
-                        }
-                    } else {
-                        pauseBtn.setTextColor(mainBtnTextColor)
-                        pauseBtn.background = rippleBackground(themeCoordinator.primaryColor)
-                    }
-                    pauseBtn.setOnClickListener { handleStateToggle() }
-
-                    mainBtn.visibility = View.VISIBLE
-                    mainBtn.text = "Break"
-                    if (isPomoWhite) {
-                        mainBtn.setTextColor(0xFF0F172A.toInt())
-                        mainBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                            cornerRadius = dp(20).toFloat()
-                            setColor(0xFFF1F5F9.toInt())
-                        }
-                    } else {
-                        mainBtn.setTextColor(dynamicBtnTextColor)
-                        mainBtn.background = outlinedButtonBackground()
-                    }
-                    mainBtn.setOnClickListener { showBreakDurationDialog() }
-                    stopBtn.visibility = View.GONE
-                } else {
-                    pauseBtn.visibility = View.VISIBLE
-                    pauseBtn.text = "Start"
-                    if (isLandscapeOrientation) {
-                        pauseBtn.setTextColor(landscapePrimaryBtnTextColor)
-                        pauseBtn.background = getLandscapePrimaryBtnDrawable()
-                    } else {
-                        pauseBtn.setTextColor(mainBtnTextColor)
-                        pauseBtn.background = rippleBackground(themeCoordinator.primaryColor)
-                    }
-                    pauseBtn.setOnClickListener { handleStateToggle() }
-                    mainBtn.visibility = View.GONE
-                    stopBtn.visibility = View.GONE 
-                }
-            }
-            TimerState.STUDYING -> {
-                val isOvertime = timerMode == "COUNTDOWN" && focusRemainingSecs < 0L
-                val stateTitle = when {
-                    timerMode == "LECTURE" -> "LECTURE IN PROGRESS"
-                    isOvertime -> "OVERTIME"
-                    else -> getString(R.string.learning_time)
-                }
-                if (isOvertime) {
-                    val amber = Color.parseColor("#F59E0B")
-                    applyStatusBadgePill(stateTitle, amber, Color.argb(130, Color.red(amber), Color.green(amber), Color.blue(amber)))
-                } else {
-                    applyStatusBadgePill(stateTitle, null, null)
-                }
-                studyTimerDisplay.setTextColor(timerColor)
-                if (isBrightSurface) {
-                    breakTimerDisplay.setTextColor(0xFF475569.toInt())
-                } else {
-                    breakTimerDisplay.setTextColor(0xFFFFFFFF.toInt())
-                }
-                if (!isZenModeActive) breakTimerDisplay.visibility = if (isLandscapeOrientation || timerMode == "COUNTDOWN") View.GONE else View.VISIBLE
-
-                // Slot 0 (Left): Primary CTA - PAUSE
-                pauseBtn.visibility = pauseButtonVisibility()
-                pauseBtn.text = "Pause"
-                pauseBtn.setOnClickListener { handlePause() }
-                if (isLandscapeOrientation) {
-                    pauseBtn.setTextColor(landscapePrimaryBtnTextColor)
-                    pauseBtn.background = getLandscapePrimaryBtnDrawable()
-                } else if (isPomoWhite) {
-                    pauseBtn.setTextColor(0xFFFFFFFF.toInt())
-                    pauseBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFF0F172A.toInt())
-                    }
-                } else {
-                    pauseBtn.setTextColor(mainBtnTextColor)
-                    pauseBtn.background = rippleBackground(themeCoordinator.primaryColor)
-                }
-
-                // Slot 1 (Center): Auxiliary - BREAK
-                mainBtn.visibility = View.VISIBLE
-                mainBtn.text = "Break"
-                mainBtn.setOnClickListener {
-                    val isFreedomMode = appPrefs.getBoolean("pomodoro_freedom_mode", false)
-                    if (timerMode == "COUNTDOWN" && !isFreedomMode) {
-                        appPrefs.edit()
-                            .putLong("focus_remaining_secs", focusRemainingSecs)
-                            .putLong("focusRemainingSecs", focusRemainingSecs)
-                            .apply()
-                        showBreakDurationDialog()
-                    } else {
-                        handleStartBreakOnly(0L)
-                    }
-                }
-                if (isPomoWhite) {
-                    mainBtn.setTextColor(0xFF0F172A.toInt())
-                    mainBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFFF1F5F9.toInt())
-                    }
-                } else {
-                    mainBtn.setTextColor(dynamicBtnTextColor)
-                    mainBtn.background = outlinedButtonBackground()
-                }
-
-                // Slot 2 (Right): Terminal Action - FINISH
-                stopBtn.visibility = View.VISIBLE
-                stopBtn.text = "Finish"
-                if (isPomoWhite) {
-                    stopBtn.ringColor = 0xFF000000.toInt()
-                    stopBtn.setTextColor(0xFF0F172A.toInt())
-                    stopBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFFF1F5F9.toInt())
-                    }
-                } else {
-                    stopBtn.ringColor = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
-                    stopBtn.setTextColor(dynamicBtnTextColor)
-                    stopBtn.background = outlinedButtonBackground()
-                }
-            }
-            TimerState.LECTURE_ENDED -> {
-                val secColor = themeCoordinator.secondaryColor
-                applyStatusBadgePill("LECTURE ENDED", secColor, Color.argb(120, Color.red(secColor), Color.green(secColor), Color.blue(secColor)))
-                studyTimerDisplay.setTextColor(timerColor)
-                if (!isZenModeActive) breakTimerDisplay.visibility = View.GONE
-                pauseBtn.visibility = View.VISIBLE
-                pauseBtn.text = "Break"
-                pauseBtn.setTextColor(mainBtnTextColor)
-                pauseBtn.background = rippleBackground(themeCoordinator.secondaryColor)
-                pauseBtn.setOnClickListener { handleStateToggle() }
-                mainBtn.visibility = View.GONE
-                stopBtn.visibility = View.VISIBLE
-                stopBtn.text = "Finish"
-                stopBtn.ringColor = themeCoordinator.primaryColor
-                checkAndShowLecturePrompt()
-            }
-            TimerState.BREAK -> {
-                val sky = Color.parseColor("#38BDF8")
-                val skyText = if (isBrightSurface) 0xFF0284C7.toInt() else sky
-                val skyBorder = if (isBrightSurface) 0x660284C7.toInt() else Color.argb(120, Color.red(sky), Color.green(sky), Color.blue(sky))
-                applyStatusBadgePill(getString(R.string.break_in_progress), skyText, skyBorder)
-                if (isPomoWhite) {
-                    studyTimerDisplay.setTextColor(0xFF64748B.toInt())
-                    breakTimerDisplay.setTextColor(0xFF000000.toInt())
-                } else {
-                    studyTimerDisplay.setTextColor(if (isBrightSurface) 0xFF64748B.toInt() else 0xFFFFFFFF.toInt())
-                    breakTimerDisplay.setTextColor(themeCoordinator.secondaryColor)
-                }
-                if (!isZenModeActive) breakTimerDisplay.visibility = View.VISIBLE
-
-                // Slot 0 (Left): Primary CTA - RESUME STUDY
-                pauseBtn.visibility = View.VISIBLE
-                pauseBtn.text = "Resume"
-                if (isLandscapeOrientation) {
-                    pauseBtn.setTextColor(landscapePrimaryBtnTextColor)
-                    pauseBtn.background = getLandscapePrimaryBtnDrawable()
-                } else if (isPomoWhite) {
-                    pauseBtn.setTextColor(mainBtnTextColor)
-                    pauseBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFF000000.toInt())
-                    }
-                } else {
-                    pauseBtn.setTextColor(mainBtnTextColor)
-                    pauseBtn.background = rippleBackground(themeCoordinator.primaryColor)
-                }
-                pauseBtn.setOnClickListener { handleStateToggle() }
-
-                // Slot 1 (Center): Auxiliary - PAUSE BREAK
-                mainBtn.visibility = pauseButtonVisibility()
-                mainBtn.text = "Pause"
-                mainBtn.setOnClickListener { handlePause() }
-                if (isPomoWhite) {
-                    mainBtn.setTextColor(0xFF0F172A.toInt())
-                    mainBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFFF1F5F9.toInt())
-                    }
-                } else {
-                    mainBtn.setTextColor(dynamicBtnTextColor)
-                    mainBtn.background = outlinedButtonBackground()
-                }
-
-                // Slot 2 (Right): Terminal Action - FINISH
-                stopBtn.visibility = View.VISIBLE
-                stopBtn.text = "Finish"
-                if (isPomoWhite) {
-                    stopBtn.ringColor = 0xFF000000.toInt()
-                    stopBtn.setTextColor(0xFF0F172A.toInt())
-                    stopBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFFF1F5F9.toInt())
-                    }
-                } else {
-                    stopBtn.ringColor = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
-                    stopBtn.setTextColor(dynamicBtnTextColor)
-                    stopBtn.background = outlinedButtonBackground()
-                }
-            }
-            TimerState.PAUSED -> {
-                val pauseAmber = Color.parseColor("#FBBF24")
-                val pauseText = if (isBrightSurface) 0xFFD97706.toInt() else pauseAmber
-                val pauseBorder = if (isBrightSurface) 0x66D97706.toInt() else Color.argb(120, Color.red(pauseAmber), Color.green(pauseAmber), Color.blue(pauseAmber))
-                applyStatusBadgePill(getString(R.string.paused), pauseText, pauseBorder)
-                studyTimerDisplay.setTextColor(timerColor)
-                if (isBrightSurface) {
-                    breakTimerDisplay.setTextColor(0xFF475569.toInt())
-                } else {
-                    breakTimerDisplay.setTextColor(0xFFFFFFFF.toInt())
-                }
-                if (!isZenModeActive) breakTimerDisplay.visibility = if (isLandscapeOrientation || (timerMode == "COUNTDOWN" && currentBreakSeconds == 0L)) View.GONE else View.VISIBLE
-
-                // Slot 0 (Left): Primary CTA - RESUME
-                pauseBtn.visibility = View.VISIBLE
-                pauseBtn.text = "Resume"
-                if (isLandscapeOrientation) {
-                    pauseBtn.setTextColor(landscapePrimaryBtnTextColor)
-                    pauseBtn.background = getLandscapePrimaryBtnDrawable()
-                } else if (isPomoWhite) {
-                    pauseBtn.setTextColor(mainBtnTextColor)
-                    pauseBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFF000000.toInt())
-                    }
-                } else {
-                    pauseBtn.setTextColor(mainBtnTextColor)
-                    pauseBtn.background = rippleBackground(themeCoordinator.primaryColor)
-                }
-                pauseBtn.setOnClickListener { handleStateToggle() }
-
-                // Slot 1 (Center): Auxiliary - BREAK
-                mainBtn.visibility = View.VISIBLE
-                mainBtn.text = "Break"
-                if (isPomoWhite) {
-                    mainBtn.setTextColor(0xFF0F172A.toInt())
-                    mainBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFFF1F5F9.toInt())
-                    }
-                } else {
-                    mainBtn.setTextColor(dynamicBtnTextColor)
-                    mainBtn.background = outlinedButtonBackground()
-                }
-                mainBtn.setOnClickListener {
-                    val isFreedomMode = appPrefs.getBoolean("pomodoro_freedom_mode", false)
-                    if (timerMode == "COUNTDOWN" && !isFreedomMode) {
-                        appPrefs.edit()
-                            .putLong("focus_remaining_secs", focusRemainingSecs)
-                            .putLong("focusRemainingSecs", focusRemainingSecs)
-                            .apply()
-                        showBreakDurationDialog()
-                    } else {
-                        handleStartBreakOnly(0L)
-                    }
-                }
-
-                // Slot 2 (Right): Terminal Action - FINISH
-                stopBtn.visibility = View.VISIBLE
-                stopBtn.text = "Finish"
-                if (isPomoWhite) {
-                    stopBtn.ringColor = 0xFF000000.toInt()
-                    stopBtn.setTextColor(0xFF0F172A.toInt())
-                    stopBtn.background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(20).toFloat()
-                        setColor(0xFFF1F5F9.toInt())
-                    }
-                } else {
-                    stopBtn.ringColor = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
-                    stopBtn.setTextColor(dynamicBtnTextColor)
-                    stopBtn.background = outlinedButtonBackground()
-                }
-            }
-        }
-        if (isLandscapeOrientation) {
-            applyLandscapeActionControlLayout()
-            if (::statusBadge.isInitialized) {
-                statusBadge.background = null
-                statusBadge.setPadding(0, 0, 0, 0)
-            }
-        } else if (::controlActionContainer.isInitialized) {
-            applyPortraitActionControlLayout()
-        }
-        if (::studyBottomNavBar.isInitialized) {
-            studyBottomNavBar.applyTheme(themeCoordinator)
-        }
-        if (isPortraitFullscreenActive) {
-            applyPortraitFullscreenLayout()
-        }
-        updateTimerRing(false)
-        updateStatusBarIcons()
-    }
-
-    private fun applyLandscapeActionControlLayout() {
+    internal fun applyLandscapeActionControlLayout() {
         if (!::controlActionContainer.isInitialized) return
         controlActionContainer.orientation = LinearLayout.HORIZONTAL
         controlActionContainer.gravity = Gravity.CENTER
@@ -3763,7 +3039,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyPortraitActionControlLayout() {
+    internal fun applyPortraitActionControlLayout() {
         if (!::controlActionContainer.isInitialized) return
         controlActionContainer.orientation = LinearLayout.HORIZONTAL
         controlActionContainer.gravity = Gravity.CENTER
@@ -4050,156 +3326,22 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    internal fun toggleLandscapeControls() {
-        if (!isLandscapeMode()) return
-        val sharedPrefs = appPrefs
-        val isLandscapeEnabled = sharedPrefs.getBoolean("is_landscape_mode_enabled", sharedPrefs.getBoolean("true_fullscreen_landscape", true))
-        if (!isLandscapeEnabled) return
-        if (!::controlActionContainer.isInitialized) return
+    internal fun toggleLandscapeControls() = fullscreenHelper.toggleLandscapeControls()
 
-        // In IDLE state, controls should remain visible so the Start button is always accessible
-        if (currentTimerState == TimerState.IDLE) {
-            controlActionContainer.visibility = View.VISIBLE
-            controlActionContainer.alpha = 1f
-            landscapeDockView?.visibility = View.VISIBLE
-            landscapeDockView?.alpha = 1f
-            landscapeHeaderView?.visibility = View.VISIBLE
-            landscapeHeaderView?.alpha = 1f
-            isZenModeActive = false
-            return
-        }
+    internal fun applyTrueFullscreenMode() = fullscreenHelper.applyTrueFullscreenMode()
 
-        val animDuration = 200L
-        if (controlActionContainer.visibility == View.VISIBLE && controlActionContainer.alpha > 0.5f) {
-            isZenModeActive = true
-            controlActionContainer.animate()
-                .alpha(0f)
-                .setDuration(animDuration)
-                .withEndAction {
-                    controlActionContainer.visibility = View.GONE
-                }
-                .start()
-            landscapeDockView?.animate()
-                ?.alpha(0f)
-                ?.setDuration(animDuration)
-                ?.withEndAction {
-                    landscapeDockView?.visibility = View.GONE
-                }
-                ?.start()
-            landscapeHeaderView?.animate()
-                ?.alpha(0f)
-                ?.setDuration(animDuration)
-                ?.withEndAction {
-                    landscapeHeaderView?.visibility = View.GONE
-                }
-                ?.start()
-            landscapeSubjectPillView?.animate()
-                ?.alpha(0f)
-                ?.setDuration(animDuration)
-                ?.withEndAction {
-                    landscapeSubjectPillView?.visibility = View.GONE
-                }
-                ?.start()
-            if (::statusBadgeContainer.isInitialized) {
-                statusBadgeContainer.animate().alpha(0f).setDuration(animDuration).start()
-            }
-        } else {
-            isZenModeActive = false
-            controlActionContainer.visibility = View.VISIBLE
-            controlActionContainer.alpha = 0f
-            controlActionContainer.animate()
-                .alpha(1f)
-                .setDuration(animDuration)
-                .start()
-            landscapeDockView?.visibility = View.VISIBLE
-            landscapeDockView?.alpha = 0f
-            landscapeDockView?.animate()
-                ?.alpha(1f)
-                ?.setDuration(animDuration)
-                ?.start()
-            landscapeHeaderView?.visibility = View.VISIBLE
-            landscapeHeaderView?.alpha = 0f
-            landscapeHeaderView?.animate()
-                ?.alpha(1f)
-                ?.setDuration(animDuration)
-                ?.start()
-            landscapeSubjectPillView?.visibility = View.VISIBLE
-            landscapeSubjectPillView?.alpha = 0f
-            landscapeSubjectPillView?.animate()
-                ?.alpha(1f)
-                ?.setDuration(animDuration)
-                ?.start()
-            if (::statusBadgeContainer.isInitialized) {
-                statusBadgeContainer.animate().alpha(1f).setDuration(animDuration).start()
-            }
-        }
-    }
+    internal fun applyImmersiveModeForLandscape() = fullscreenHelper.applyImmersiveModeForLandscape()
 
-    internal fun applyTrueFullscreenMode() {
-        val sharedPrefs = appPrefs
-        val isLandscapeEnabled = sharedPrefs.getBoolean("is_landscape_mode_enabled", sharedPrefs.getBoolean("true_fullscreen_landscape", true))
-        val isLandscape = isLandscapeMode()
+    internal fun hideSystemUI() = fullscreenHelper.hideSystemUI()
 
-        if (!isLandscape) {
-            isZenModeActive = false
-            if (!isPortraitFullscreenActive) {
-                panelContainer.setOnClickListener(null)
-            }
-            return
-        }
+    internal fun showSystemUI() = fullscreenHelper.showSystemUI()
 
-        if (isLandscapeEnabled) {
-            if (::studyBottomNavBar.isInitialized) {
-                studyBottomNavBar.animate().cancel()
-                studyBottomNavBar.visibility = View.GONE
-            }
-            isZenModeActive = false
-            if (::navHeader.isInitialized) navHeader.visibility = View.GONE
-            if (::controlActionContainer.isInitialized) {
-                controlActionContainer.visibility = View.VISIBLE
-                controlActionContainer.alpha = 1f
-            }
-            landscapeDockView?.visibility = View.VISIBLE
-            landscapeDockView?.alpha = 1f
-            landscapeHeaderView?.visibility = View.VISIBLE
-            landscapeHeaderView?.alpha = 1f
-            landscapeSubjectPillView?.visibility = View.VISIBLE
-            landscapeSubjectPillView?.alpha = 1f
-            if (::statusBadgeContainer.isInitialized) {
-                statusBadgeContainer.visibility = View.VISIBLE
-                statusBadgeContainer.alpha = 1f
-            }
-
-            panelContainer.setOnClickListener {
-                toggleLandscapeControls()
-            }
-            rootLayout.setOnClickListener {
-                toggleLandscapeControls()
-            }
-        } else {
-            isZenModeActive = false
-            panelContainer.setOnClickListener(null)
-            rootLayout.setOnClickListener(null)
-        }
-    }
-
-    internal fun applyImmersiveModeForLandscape() {
-        val sharedPrefs = getSharedPreferences("StudyTimerPrefs", MODE_PRIVATE)
-        val isLandscapeEnabled = sharedPrefs.getBoolean("is_landscape_mode_enabled", sharedPrefs.getBoolean("true_fullscreen_landscape", true))
-        val isLandscape = isLandscapeMode()
-        if (::studyBottomNavBar.isInitialized) {
-            studyBottomNavBar.visibility = if (isLandscape || currentPanel == AppPanel.SETTINGS || currentPanel == AppPanel.HEATMAP) View.GONE else View.VISIBLE
-        }
-        if (!isLandscape) {
-            showSystemUI()
-            return
-        }
-        if (isLandscapeEnabled) {
-            hideSystemUI()
-        } else {
-            showSystemUI()
-        }
-    }
+    internal fun hasControlActionContainer() = ::controlActionContainer.isInitialized
+    internal fun hasStatusBadgeContainer() = ::statusBadgeContainer.isInitialized
+    internal fun hasStudyBottomNavBar() = ::studyBottomNavBar.isInitialized
+    internal fun hasNavHeader() = ::navHeader.isInitialized
+    internal fun hasTimerDisplays() = ::studyTimerDisplay.isInitialized && ::breakTimerDisplay.isInitialized
+    internal fun hasTimerRing() = ::timerRing.isInitialized
 
     override fun onUserInteraction() {
         super.onUserInteraction()
@@ -4208,236 +3350,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val autoFullscreenHandler = Handler(Looper.getMainLooper())
-    private val autoFullscreenRunnable = Runnable {
-        if (!isDestroyed && !isFinishing && currentPanel == AppPanel.FOCUS
-            && (currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.BREAK)
-            && !isPortraitFullscreenActive && !isLandscapeMode()) {
-            enterPortraitFullscreenMode()
-        }
-    }
+    internal fun scheduleAutoFullscreen(delayMs: Long = 6000L) = fullscreenHelper.scheduleAutoFullscreen(delayMs)
 
-    internal fun scheduleAutoFullscreen(delayMs: Long = 6000L) {
-        autoFullscreenHandler.removeCallbacks(autoFullscreenRunnable)
-        if (currentPanel == AppPanel.FOCUS && (currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.BREAK) && !isPortraitFullscreenActive) {
-            autoFullscreenHandler.postDelayed(autoFullscreenRunnable, delayMs)
-        }
-    }
+    internal fun cancelAutoFullscreen() = fullscreenHelper.cancelAutoFullscreen()
 
-    internal fun cancelAutoFullscreen() {
-        autoFullscreenHandler.removeCallbacks(autoFullscreenRunnable)
-    }
+    internal fun togglePortraitFullscreenMode() = fullscreenHelper.togglePortraitFullscreenMode()
 
-    internal fun togglePortraitFullscreenMode() {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastFullscreenToggleTime < 350L) return
-        lastFullscreenToggleTime = now
+    internal fun enterPortraitFullscreenMode() = fullscreenHelper.enterPortraitFullscreenMode()
 
-        if (isLandscapeMode()) return
-        if (currentPanel != AppPanel.FOCUS) return
-        if (isPortraitFullscreenActive) {
-            exitPortraitFullscreenMode()
-        } else {
-            enterPortraitFullscreenMode()
-        }
-    }
+    internal fun exitPortraitFullscreenMode() = fullscreenHelper.exitPortraitFullscreenMode()
 
-    internal fun enterPortraitFullscreenMode() {
-        if (isPortraitFullscreenActive) return
-        isPortraitFullscreenActive = true
-        cancelAutoFullscreen()
-        hideSystemUI()
-
-        val fadeViews = listOfNotNull(
-            if (::navHeader.isInitialized) navHeader else null,
-            modeOptionsPill,
-            if (::statusBadgeContainer.isInitialized) statusBadgeContainer else null,
-            extraControlsContainer,
-            gestureHintView,
-            if (::controlActionContainer.isInitialized) controlActionContainer else null,
-            statsFloatingIcon
-        )
-
-        for (v in fadeViews) {
-            v.animate().alpha(0f).setDuration(400).withEndAction {
-                if (isPortraitFullscreenActive) v.visibility = View.INVISIBLE
-            }.start()
-        }
-
-        if (::studyBottomNavBar.isInitialized) {
-            studyBottomNavBar.setBarVisibility(false, animated = true)
-        }
-
-        applyPortraitFullscreenLayout()
-        panelContainer.setOnClickListener {
-            if (isPortraitFullscreenActive) {
-                exitPortraitFullscreenMode()
-            }
-        }
-        rootLayout.setOnClickListener {
-            if (isPortraitFullscreenActive) {
-                exitPortraitFullscreenMode()
-            }
-        }
-        performMicroHaptic(window.decorView)
-    }
-
-    internal fun exitPortraitFullscreenMode() {
-        if (!isPortraitFullscreenActive) return
-        isPortraitFullscreenActive = false
-        showSystemUI()
-        val sharedPrefs = getSharedPreferences("StudyTimerPrefs", MODE_PRIVATE)
-        val isLandscape = isLandscapeMode()
-        if (!isLandscape) {
-            val revealViews = mutableListOf<View>()
-            if (::navHeader.isInitialized) { navHeader.visibility = View.VISIBLE; revealViews.add(navHeader) }
-            modeOptionsPill?.let { it.visibility = View.VISIBLE; revealViews.add(it) }
-            panelContainer.findViewWithTag<View>("mode_pill")?.let { pill ->
-                pill.visibility = if (currentTimerState == TimerState.IDLE) View.VISIBLE else View.GONE
-            }
-            if (::statusBadgeContainer.isInitialized) { statusBadgeContainer.visibility = View.VISIBLE; revealViews.add(statusBadgeContainer) }
-            extraControlsContainer?.let { it.visibility = View.VISIBLE; revealViews.add(it) }
-            val isHintDismissed = sharedPrefs.getBoolean("gesture_hint_dismissed", false)
-            if (!isHintDismissed && currentTimerState == TimerState.IDLE) {
-                gestureHintView?.let { it.visibility = View.VISIBLE; revealViews.add(it) }
-            }
-            if (::controlActionContainer.isInitialized) { controlActionContainer.visibility = View.VISIBLE; revealViews.add(controlActionContainer) }
-            statsFloatingIcon?.let { it.visibility = View.VISIBLE; revealViews.add(it) }
-
-            for (v in revealViews) {
-                v.animate().alpha(1f).setDuration(350).start()
-            }
-
-            if (::studyBottomNavBar.isInitialized && currentPanel != AppPanel.SETTINGS && currentPanel != AppPanel.HEATMAP) {
-                studyBottomNavBar.setBarVisibility(true, animated = true)
-            }
-
-            applyPortraitFullscreenLayout()
-            panelContainer.setOnClickListener(null)
-            rootLayout.setOnClickListener(null)
-            performMicroHaptic(window.decorView)
-
-            // Re-arm auto-fullscreen if currently studying/breaking
-            if (currentTimerState == TimerState.STUDYING || currentTimerState == TimerState.BREAK) {
-                scheduleAutoFullscreen(7000L)
-            }
-        } else {
-            if (::studyBottomNavBar.isInitialized) {
-                studyBottomNavBar.animate().cancel()
-                studyBottomNavBar.visibility = View.GONE
-            }
-        }
-    }
-
-    internal fun applyPortraitFullscreenLayout() {
-        val isLandscape = isLandscapeMode()
-        if (isLandscape) return
-        if (!::studyTimerDisplay.isInitialized || !::breakTimerDisplay.isInitialized) return
-        val isBreaking = currentTimerState == TimerState.BREAK ||
-            (currentTimerState == TimerState.PAUSED && prePauseState == TimerState.BREAK)
-        val sharedPrefs = getSharedPreferences("StudyTimerPrefs", MODE_PRIVATE)
-        val timerMode = sharedPrefs.getString("timer_mode", "STOPWATCH") ?: "STOPWATCH"
-        val hasRing = (timerMode == "COUNTDOWN")
-
-        if (::timerRing.isInitialized) {
-            timerRing.visibility = if (hasRing) View.VISIBLE else View.GONE
-            timerRing.isFullscreen = (isPortraitFullscreenActive && hasRing)
-        }
-
-        studyTimerDisplay.translationY = 0f
-        breakTimerDisplay.translationY = 0f
-        if (::timerRing.isInitialized) timerRing.translationY = 0f
-
-        if (!isLandscape && isPortraitFullscreenActive) {
-            val activeText = if (isBreaking) breakTimerDisplay.text.toString() else studyTimerDisplay.text.toString()
-            val fullscreenTextSize = when {
-                hasRing && activeText.length <= 5 -> 76f
-                hasRing -> 64f
-                activeText.length <= 5 -> 86f
-                else -> 78f
-            }
-
-            if (isBreaking) {
-                breakTimerDisplay.visibility = View.VISIBLE
-                breakTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-                breakTimerDisplay.textSize = fullscreenTextSize
-                breakTimerDisplay.setPadding(0, 0, 0, 0)
-
-                studyTimerDisplay.visibility = if (currentTimerState == TimerState.PAUSED) View.VISIBLE else View.INVISIBLE
-                if (currentTimerState == TimerState.PAUSED) {
-                    studyTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                    studyTimerDisplay.textSize = 22f
-                    studyTimerDisplay.setPadding(0, 0, 0, 44)
-                }
-            } else {
-                studyTimerDisplay.visibility = View.VISIBLE
-                studyTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-                studyTimerDisplay.textSize = fullscreenTextSize
-                studyTimerDisplay.setPadding(0, 0, 0, 0)
-
-                breakTimerDisplay.visibility = if (currentTimerState == TimerState.PAUSED) View.VISIBLE else View.INVISIBLE
-                if (currentTimerState == TimerState.PAUSED) {
-                    breakTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                    breakTimerDisplay.textSize = 22f
-                    breakTimerDisplay.setPadding(0, 0, 0, 44)
-                }
-            }
-        } else if (!isLandscape) {
-            studyTimerDisplay.visibility = View.VISIBLE
-            val showBreak = isBreaking || (currentBreakSeconds > 0L && currentTimerState == TimerState.PAUSED && timerMode != "COUNTDOWN")
-            breakTimerDisplay.visibility = if (showBreak) View.VISIBLE else View.GONE
-            val regularTextSize = if (hasRing) 64f else 78f
-            val smallSubTextSize = 22f
-
-            if (isBreaking) {
-                breakTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-                breakTimerDisplay.textSize = regularTextSize
-                breakTimerDisplay.setPadding(0, 0, 0, 5)
-
-                studyTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                studyTimerDisplay.textSize = smallSubTextSize
-                studyTimerDisplay.setPadding(0, 0, 0, 44)
-            } else {
-                studyTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-                studyTimerDisplay.textSize = regularTextSize
-                studyTimerDisplay.setPadding(0, 0, 0, 5)
-
-                breakTimerDisplay.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                breakTimerDisplay.textSize = smallSubTextSize
-                breakTimerDisplay.setPadding(0, 0, 0, 44)
-            }
-        }
-    }
-
-    private fun hideSystemUI() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.let { controller ->
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            )
-        }
-        updateStatusBarIcons()
-    }
-
-    private fun showSystemUI() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.let { controller ->
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
-                controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-        }
-        updateStatusBarIcons()
-    }
+    internal fun applyPortraitFullscreenLayout() = fullscreenHelper.applyPortraitFullscreenLayout()
 
     fun showSubjectPickerDialog(allowActiveSwitch: Boolean = false, autoStartOnSelect: Boolean = false) {
         SubjectDialogHelper(this).showSubjectPickerDialog(allowActiveSwitch, autoStartOnSelect)

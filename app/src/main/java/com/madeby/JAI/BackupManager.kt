@@ -2,6 +2,7 @@ package com.madeby.JAI
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
@@ -13,6 +14,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class BackupManager(private val context: Context) {
+
+    companion object {
+        private const val TAG = "BackupManager"
+    }
 
     private fun getBackupFile(): File = File(context.filesDir, "study_timer_backup.dat")
 
@@ -49,7 +54,9 @@ class BackupManager(private val context: Context) {
                 }
             }
             json.put("subject_tags_data", subjectJson)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to serialize subject tags into backup JSON", e)
+        }
     }
 
     private fun restoreSubjectTags(importedJsonObject: JSONObject) {
@@ -96,7 +103,8 @@ class BackupManager(private val context: Context) {
                                         cleaned.split(",").map { it.trim().removeSurrounding("\"") }.filter { it.isNotEmpty() }.forEach { set.add(it) }
                                     }
                                     subEditor.putStringSet(k, set)
-                                } catch (_: Exception) {
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Failed to parse hidden_subjects_set; resetting to empty", e)
                                     subEditor.putStringSet(k, emptySet())
                                 }
                             } else {
@@ -116,7 +124,9 @@ class BackupManager(private val context: Context) {
                 }
                 SubjectTagManager.invalidateCache()
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to restore subject tags from backup JSON", e)
+        }
     }
 
     private fun putExamCountdowns(json: JSONObject) {
@@ -125,7 +135,9 @@ class BackupManager(private val context: Context) {
             val raw = examPrefs.getString("exams_list_json", "[]") ?: "[]"
             json.put("exam_countdowns_json", raw)
             json.put("__exam_countdowns_data__", raw)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to serialize exam countdowns into backup JSON", e)
+        }
     }
 
     private fun restoreExamCountdowns(importedJsonObject: JSONObject) {
@@ -141,7 +153,9 @@ class BackupManager(private val context: Context) {
                 val examPrefs = context.getSharedPreferences("studytimer_exam_countdowns", Context.MODE_PRIVATE)
                 examPrefs.edit().putString("exams_list_json", raw).commit()
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to restore exam countdowns from backup JSON", e)
+        }
     }
 
     private fun getSafetyBackupsDir(): File {
@@ -159,7 +173,8 @@ class BackupManager(private val context: Context) {
             val accumulated = sharedPrefs.getLong("accumulatedStudy", 0L) > 0L
             val timelineEntries = TimelineLogger.load(context)
             return hasStudyKeys || accumulated || timelineEntries.isNotEmpty()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to inspect local study data", e)
             return false
         }
     }
@@ -240,7 +255,9 @@ class BackupManager(private val context: Context) {
                 tmpFile.copyTo(targetFile, overwrite = true)
                 tmpFile.delete()
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Silent auto-backup failed", e)
+        }
     }
 
     fun triggerAutoRestoreIfPresent() {
@@ -259,7 +276,9 @@ class BackupManager(private val context: Context) {
             restoreTimeline(importedJsonObject)
             restoreSubjectTags(importedJsonObject)
             restoreExamCountdowns(importedJsonObject)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Auto-restore from local backup file failed", e)
+        }
     }
 
     data class BackupMetadata(
@@ -322,7 +341,8 @@ class BackupManager(private val context: Context) {
                     goalCount = goalCount
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to inspect backup metadata for $uri", e)
             null
         }
     }
@@ -349,7 +369,9 @@ class BackupManager(private val context: Context) {
                 stream.flush()
             }
             return true
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to export backup JSON to $uri", e)
+        }
         return false
     }
 
@@ -388,7 +410,9 @@ class BackupManager(private val context: Context) {
 
                 return committed
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to import backup JSON from $uri", e)
+        }
         return false
     }
 
@@ -488,7 +512,8 @@ class BackupManager(private val context: Context) {
         val currentVersionCode = try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pInfo)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read package version code; defaulting to 1", e)
             1L
         }
 
