@@ -157,4 +157,34 @@ class CloudSyncMergeEngineTest {
         )
         assertEquals("Cloud sync failed: Payload invalid - Too large (Server HTTP 400)", detailMsg)
     }
+
+    @Test
+    fun pruneLargePrefsData_preservesGoalAndHistoryKeys() {
+        val prefs = JSONObject()
+        prefs.put("session_goals_json", "[{\"id\":\"g1\",\"title\":\"Goal\"}]")
+        prefs.put("daily_goal_history_json", "[{\"date\":\"2026-12-03\",\"secs\":3600}]")
+        prefs.put("daily_goal_durations_json", "{\"2026-12-03\":{\"g1\":1800}}")
+        prefs.put("daily_goal_secs", 7200L)
+        prefs.put("huge_unprotected_key", "Z".repeat(30_000))
+
+        CloudSyncMergeEngine.pruneLargePrefsData(prefs, maxAllowedLen = 24_000)
+
+        assertTrue(prefs.has("session_goals_json"))
+        assertTrue(prefs.has("daily_goal_history_json"))
+        assertTrue(prefs.has("daily_goal_durations_json"))
+        assertTrue(prefs.has("daily_goal_secs"))
+        assertFalse(prefs.has("huge_unprotected_key"))
+    }
+
+    @Test
+    fun leaderboardLivePresenceFresh_guardsStaleTimestamps() {
+        val nowMs = 1_700_000_900_000L // 2023-11-14T22:28:20Z
+        val freshIso = "2023-11-14T22:20:00.000Z" // 8m20s ago
+        val staleIso = "2023-11-14T22:00:00.000Z" // 28m20s ago
+
+        assertTrue(LeaderboardManager.isLivePresenceFresh(true, freshIso, nowMs = nowMs))
+        assertFalse(LeaderboardManager.isLivePresenceFresh(true, staleIso, nowMs = nowMs))
+        assertFalse(LeaderboardManager.isLivePresenceFresh(false, freshIso, nowMs = nowMs))
+        assertTrue(LeaderboardManager.isLivePresenceFresh(true, "", nowMs = nowMs))
+    }
 }

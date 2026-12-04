@@ -608,6 +608,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var onboardingGoogleCallback: ((Boolean) -> Unit)? = null
+
+    private val onboardingGoogleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val success = result.resultCode == RESULT_OK
+        if (success) {
+            val prefs = appPrefs
+            timerMode = prefs.safeString("timer_mode", prefs.safeString("timerMode", timerMode)) ?: timerMode
+            if (timerMode == "COUNTDOWN" && currentTimerState == TimerState.IDLE) {
+                val countdownSecs = prefs.safeLong("study_interval_minutes", 25L) * 60L
+                focusCountdownSecs = countdownSecs
+                focusRemainingSecs = countdownSecs
+            } else if (timerMode == "STOPWATCH" && currentTimerState == TimerState.IDLE) {
+                focusRemainingSecs = 0L
+            }
+        }
+        val cb = onboardingGoogleCallback
+        onboardingGoogleCallback = null
+        cb?.invoke(success)
+    }
+
+    internal fun launchOnboardingGoogleSignIn(
+        keepConfig: Boolean,
+        focus: String,
+        dailyHours: Int,
+        timerMode: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        onboardingGoogleCallback = onResult
+        val intent = Intent(this, LoginActivity::class.java).apply {
+            putExtra("auto_google", true)
+            putExtra("from_onboarding", true)
+            putExtra("onboarding_keep_config", keepConfig)
+            putExtra("onboarding_focus", focus)
+            putExtra("onboarding_daily_hours", dailyHours)
+            putExtra("onboarding_timer_mode", timerMode)
+        }
+        onboardingGoogleLauncher.launch(intent)
+    }
+
     internal fun showEditNameDialog() {
         accountDialogHelper.showEditNameDialog()
     }
@@ -2307,6 +2346,7 @@ class MainActivity : AppCompatActivity() {
         UiStyleUtils.createDivider(this, UiStyleUtils.tintedColor(themeCoordinator.textColor, 22))
 
     internal fun refreshSettingsPanelPreservingScroll() {
+        tabPageCache.remove(settingsTabKey(currentSettingsTab))
         pendingSettingsScrollY = settingsScrollViewRef?.scrollY ?: 0
         navigateToPanel(AppPanel.SETTINGS)
         settingsScrollViewRef?.post {

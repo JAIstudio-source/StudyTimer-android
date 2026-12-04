@@ -18,6 +18,10 @@ internal object CloudSyncMergeEngine {
         "__exam_countdowns_data__",
         "selected_subject_id",
         "daily_goal_minutes",
+        "daily_goal_secs",
+        "session_goals_json",
+        "daily_goal_history_json",
+        "daily_goal_durations_json",
         "current_streak",
         "last_study_date",
         "last_modified_timestamp"

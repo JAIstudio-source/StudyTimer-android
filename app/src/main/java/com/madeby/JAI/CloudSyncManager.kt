@@ -315,15 +315,34 @@ object CloudSyncManager {
             }
             val nowIso = isoFmt.format(Date())
 
+            val sp = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val timerState = sp.getString("timerState", "IDLE") ?: "IDLE"
+            val shareLive = LeaderboardManager.isLiveStatusSharingEnabled(context)
+            val isActivelyStudying = (timerState == "STUDYING") && shareLive
+            val activeSub = if (isActivelyStudying) {
+                val lectureSubId = if (sp.getBoolean("lecture_mode_enabled", false)) {
+                    sp.getString("active_lecture_subject_id", null)
+                } else {
+                    null
+                }
+                if (!lectureSubId.isNullOrBlank()) {
+                    SubjectTagManager.resolveSubject(context, lectureSubId)
+                } else {
+                    SubjectTagManager.getSelectedSubject(context)
+                }
+            } else {
+                null
+            }
+
             val lbPayload = JSONObject().apply {
                 put("user_id", userId)
                 put("user_name", if (userName.isNotBlank()) userName else "Student")
                 put("avatar_url", publicAvatar)
                 put("study_date", todayKeyFmt)
                 put("total_seconds", effectiveSecs)
-                put("is_studying", false)
-                put("current_subject", "")
-                put("subject_color", "#3b82f6")
+                put("is_studying", isActivelyStudying)
+                put("current_subject", activeSub?.name?.trim()?.take(40) ?: "")
+                put("subject_color", activeSub?.colorHex?.trim()?.take(10) ?: "#3b82f6")
                 put("last_active_at", nowIso)
                 put("updated_at", nowIso)
             }

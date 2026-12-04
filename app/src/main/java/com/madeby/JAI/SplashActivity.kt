@@ -80,15 +80,8 @@ class SplashActivity : AppCompatActivity() {
     private fun navigateToNextScreen() {
         if (hasNavigated) return
         hasNavigated = true
-        val shouldGoToMain = AuthManager.isLoggedIn(this) || AuthManager.hasCompletedOnboarding(this)
-        val nextIntent = if (shouldGoToMain) {
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            }
-        } else {
-            Intent(this, LoginActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            }
+        val nextIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         }
         startActivity(nextIntent)
         finish()

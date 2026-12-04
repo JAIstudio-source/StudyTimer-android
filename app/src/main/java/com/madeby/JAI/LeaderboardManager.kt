@@ -121,10 +121,11 @@ object LeaderboardManager {
                     val userName = obj.optString("user_name", "Student")
                     val avatarUrl = obj.optString("avatar_url", "")
                     val totalSecs = obj.optInt("total_seconds", 0)
-                    val isStudying = obj.optBoolean("is_studying", false)
+                    val rawIsStudying = obj.optBoolean("is_studying", false)
                     val currentSubject = obj.optString("current_subject", "")
                     val subjectColor = obj.optString("subject_color", "#3b82f6")
                     val lastActiveAt = obj.optString("last_active_at", "")
+                    val isStudying = isLivePresenceFresh(rawIsStudying, lastActiveAt, nowMs = now)
 
                     if (totalSecs <= 0 && !isStudying) {
                         continue // Skip zero-second inactive records
@@ -499,17 +500,9 @@ object LeaderboardManager {
 
         try {
             val url = URL("$supabaseUrl/rest/v1/rpc/update_study_presence")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("apikey", anonKey)
-            conn.setRequestProperty("Authorization", "Bearer $anonKey")
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 7000
-            conn.readTimeout = 7000
-            conn.doOutput = true
-
+            var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
             val curStreak = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).safeInt("current_streak", 0)
-            val body = JSONObject().apply {
+            val bodyStr = JSONObject().apply {
                 put("p_user_id", userId)
                 put("p_user_name", userName)
                 put("p_avatar_url", avatarUrl)
@@ -519,13 +512,35 @@ object LeaderboardManager {
                 put("p_study_date", todayStr)
                 put("p_streak_days", curStreak)
                 put("p_streak", curStreak)
-            }
+            }.toString()
 
-            conn.outputStream.use { os ->
-                os.write(body.toString().toByteArray(Charsets.UTF_8))
+            var conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("apikey", anonKey)
+                setRequestProperty("Authorization", "Bearer $authToken")
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 7000
+                readTimeout = 7000
+                doOutput = true
+                outputStream.use { os -> os.write(bodyStr.toByteArray(Charsets.UTF_8)) }
             }
-
-            val code = conn.responseCode
+            var code = conn.responseCode
+            if (code == 401 && authToken != anonKey) {
+                conn.disconnect()
+                authToken = anonKey
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("apikey", anonKey)
+                    setRequestProperty("Authorization", "Bearer $anonKey")
+                    setRequestProperty("Content-Type", "application/json")
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    doOutput = true
+                    outputStream.use { os -> os.write(bodyStr.toByteArray(Charsets.UTF_8)) }
+                }
+                code = conn.responseCode
+            }
+            conn.disconnect()
             if (code in 200..299) {
                 true
             } else {
@@ -626,6 +641,7 @@ object LeaderboardManager {
 
             val code = conn.responseCode
             if (code in 200..299) {
+                clearCache()
                 Log.i(TAG, "Recorded session of $durationSeconds seconds for $userName ($userId)")
                 true
             } else {
@@ -670,7 +686,12 @@ object LeaderboardManager {
             return@withContext false
         }
 
-        val effectiveTotalSeconds = totalSeconds
+        val effectiveTotalSeconds = if (forceOverride) {
+            totalSeconds
+        } else {
+            val remoteSecs = fetchRemoteDailyTotalSeconds(context, userId, targetDateStr) ?: 0
+            maxOf(totalSeconds, remoteSecs)
+        }
 
         try {
             val url = URL("$supabaseUrl/rest/v1/daily_leaderboard?on_conflict=user_id,study_date")
@@ -718,6 +739,43 @@ object LeaderboardManager {
             Log.e(TAG, "overrideLeaderboardDailyTotal non-fatal error", e)
             false
         }
+    }
+
+    internal const val LIVE_PRESENCE_STALE_MS = 15 * 60_000L
+
+    /**
+     * Returns true only when [isStudying] is true and [lastActiveAtIso] is either absent or within [maxStaleMs]
+     * of [nowMs], preventing killed/crashed sessions from showing as perpetually studying.
+     */
+    internal fun isLivePresenceFresh(
+        isStudying: Boolean,
+        lastActiveAtIso: String,
+        nowMs: Long = System.currentTimeMillis(),
+        maxStaleMs: Long = LIVE_PRESENCE_STALE_MS
+    ): Boolean {
+        if (!isStudying) return false
+        val trimmed = lastActiveAtIso.trim()
+        if (trimmed.isEmpty()) return true
+        val parsedMs = parseIsoTimestampMs(trimmed) ?: return true
+        return (nowMs - parsedMs) <= maxStaleMs
+    }
+
+    private fun parseIsoTimestampMs(iso: String): Long? {
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+            "yyyy-MM-dd'T'HH:mm:ssX"
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }.parse(iso)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
     }
 
     fun formatDuration(totalSeconds: Int): String {

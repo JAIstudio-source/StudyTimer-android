@@ -2,13 +2,21 @@ package com.madeby.JAI
 
 import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.net.Uri
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -79,6 +87,8 @@ object OnboardingDialogHelper {
 
         var currentStep = 1
         var lastRenderedStep = 0
+        var stepBeforeLogin = 3
+        var skippedSetup = false
         var enteredName = ""
         var selectedFocus = "Competitive Exams"
         var expandedCategoryName: String? = null
@@ -149,6 +159,11 @@ object OnboardingDialogHelper {
         brandRow.addView(miniLogo)
         brandRow.addView(brandName)
 
+        val topRightRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
         val stepCounter = TextView(activity).apply {
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -156,10 +171,32 @@ object OnboardingDialogHelper {
             letterSpacing = 0.08f
         }
 
-        topBar.addView(brandRow)
-        topBar.addView(stepCounter)
+        var goToLoginStepFn: (() -> Unit)? = null
+        var finalizeOnboardingFn: (() -> Unit)? = null
 
-        // Progress line track (3 smooth pills)
+        val skipTopBtn = TextView(activity).apply {
+            text = "Skip"
+            contentDescription = "Skip onboarding"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(primary)
+            setPadding(dp(12), dp(6), dp(4), dp(6))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(windowToken, 0)
+                goToLoginStepFn?.invoke()
+            }
+        }
+
+        topRightRow.addView(stepCounter)
+        topRightRow.addView(skipTopBtn)
+
+        topBar.addView(brandRow)
+        topBar.addView(topRightRow)
+
+        // Progress line track (4 smooth pills)
         val progressTrack = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(24), dp(4), dp(24), dp(16))
@@ -170,7 +207,7 @@ object OnboardingDialogHelper {
         }
 
         val stepPills = mutableListOf<View>()
-        for (i in 1..3) {
+        for (i in 1..4) {
             val pill = View(activity).apply {
                 background = GradientDrawable().apply {
                     cornerRadius = dp(3).toFloat()
@@ -185,7 +222,7 @@ object OnboardingDialogHelper {
         }
 
         fun updateProgress() {
-            stepCounter.text = "STEP $currentStep OF 3"
+            stepCounter.text = "STEP $currentStep OF 4"
             stepPills.forEachIndexed { index, pill ->
                 val stepNum = index + 1
                 (pill.background as? GradientDrawable)?.setColor(
@@ -229,7 +266,8 @@ object OnboardingDialogHelper {
         var renderCurrentStepFn: (() -> Unit)? = null
 
         val secondaryBtn = Button(activity).apply {
-            text = "Skip"
+            text = "Back"
+            contentDescription = "Onboarding back"
             isAllCaps = false
             textSize = 14.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -249,12 +287,11 @@ object OnboardingDialogHelper {
                 val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.hideSoftInputFromWindow(windowToken, 0)
 
-                if (currentStep > 1) {
-                    currentStep--
+                if (currentStep == 4) {
+                    currentStep = stepBeforeLogin.coerceIn(1, 3)
                     renderCurrentStepFn?.invoke()
-                } else {
-                    // Skip to step 2 keeping default name
-                    currentStep = 2
+                } else if (currentStep > 1) {
+                    currentStep--
                     renderCurrentStepFn?.invoke()
                 }
             }
@@ -364,10 +401,14 @@ object OnboardingDialogHelper {
             val isStepChange = prevStep != 0 && prevStep != currentStep
             lastRenderedStep = currentStep
             updateProgress()
+            scrollView.scrollTo(0, 0)
             contentContainer.animate().cancel()
             contentContainer.removeAllViews()
 
-            secondaryBtn.text = if (currentStep > 1) "Back" else "Skip"
+            secondaryBtn.visibility = if (currentStep > 1) View.VISIBLE else View.GONE
+            secondaryBtn.text = "Back"
+            skipTopBtn.visibility = if (currentStep < 4) View.VISIBLE else View.GONE
+            primaryBtn.visibility = if (currentStep < 4) View.VISIBLE else View.GONE
 
             if (isStepChange) {
                 contentContainer.alpha = 0f
@@ -843,11 +884,294 @@ object OnboardingDialogHelper {
                         contentContainer.addView(tile)
                     }
 
-                    primaryBtn.text = "Get Started"
+                    primaryBtn.text = "Continue →"
+                }
+                4 -> {
+                    // STEP 4: SAVE & SYNC (Google Login vs Guest Local)
+                    val header = TextView(activity).apply {
+                        text = "Never lose your study time"
+                        textSize = 26f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(textPrimary)
+                        letterSpacing = -0.02f
+                    }
+                    val subtitle = TextView(activity).apply {
+                        text = "Sign in with Google to back up your sessions, streaks, and goals across devices — or keep everything stored locally on this device."
+                        textSize = 14.5f
+                        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                        setTextColor(textSecondary)
+                        setLineSpacing(dp(3).toFloat(), 1f)
+                        setPadding(0, dp(8), 0, dp(22))
+                    }
+                    contentContainer.addView(header)
+                    contentContainer.addView(subtitle)
+
+                    // Value proposition card
+                    val benefitsCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(18), dp(16), dp(18), dp(16))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(18).toFloat()
+                            setColor(tileBgNormal)
+                            setStroke(dp(1), tileBorderNormal)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            setMargins(0, 0, 0, dp(24))
+                        }
+                    }
+
+                    val benefits = listOf(
+                        "☁️" to ("Automatic Cloud Backup" to "Restore your study history anytime you switch phones or reinstall"),
+                        "🏆" to ("Leaderboard & Streaks" to "Sync your verified focus hours and compete with peers"),
+                        "⚡" to ("Instant Setup" to "Your selected goal and timer style stay ready right away")
+                    )
+
+                    benefits.forEachIndexed { idx, (icon, pair) ->
+                        val row = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            if (idx > 0) setPadding(0, dp(14), 0, 0)
+                        }
+                        val iconTv = TextView(activity).apply {
+                            text = icon
+                            textSize = 20f
+                            gravity = Gravity.CENTER
+                            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                                setMargins(0, 0, dp(12), 0)
+                            }
+                        }
+                        val col = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        col.addView(TextView(activity).apply {
+                            text = pair.first
+                            textSize = 14.5f
+                            typeface = theme.getAppTypeface(isBold = true)
+                            setTextColor(textPrimary)
+                        })
+                        col.addView(TextView(activity).apply {
+                            text = pair.second
+                            textSize = 12.5f
+                            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+                            setTextColor(textSecondary)
+                            setPadding(0, dp(2), 0, 0)
+                        })
+                        row.addView(iconTv)
+                        row.addView(col)
+                        benefitsCard.addView(row)
+                    }
+                    contentContainer.addView(benefitsCard)
+
+                    val googleBtn = Button(activity).apply {
+                        text = "Continue with Google"
+                        contentDescription = "Onboarding Google sign in"
+                        isAllCaps = false
+                        textSize = 15.5f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(onPrimaryText)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(primary)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(54)
+                        ).apply {
+                            setMargins(0, 0, 0, dp(12))
+                        }
+                    }
+
+                    val guestBtn = Button(activity).apply {
+                        text = "Continue as Guest (Keep Data Local)"
+                        contentDescription = "Onboarding continue as guest"
+                        isAllCaps = false
+                        textSize = 14.5f
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(textPrimary)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(16).toFloat()
+                            setColor(tileBgNormal)
+                            setStroke(dp(1), tileBorderNormal)
+                        }
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            dp(52)
+                        ).apply {
+                            setMargins(0, 0, 0, dp(16))
+                        }
+                    }
+
+                    val legalNotice = TextView(activity).apply {
+                        textSize = 12f
+                        setTextColor(textSecondary)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(8), dp(4), dp(8), dp(8))
+                        val fullText = "By continuing, you agree to our Terms of Service and Privacy Policy."
+                        val spannable = SpannableStringBuilder(fullText)
+                        fun linkSpan(label: String, url: String) {
+                            val start = fullText.indexOf(label)
+                            if (start >= 0) {
+                                spannable.setSpan(object : ClickableSpan() {
+                                    override fun onClick(widget: View) {
+                                        try {
+                                            androidx.browser.customtabs.CustomTabsIntent.Builder()
+                                                .setShowTitle(true)
+                                                .build()
+                                                .launchUrl(activity, Uri.parse(url))
+                                        } catch (_: Exception) {
+                                            try {
+                                                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            } catch (_: Exception) {
+                                                AppToast.show(activity, "Could not open browser")
+                                            }
+                                        }
+                                    }
+
+                                    override fun updateDrawState(ds: TextPaint) {
+                                        super.updateDrawState(ds)
+                                        ds.color = primary
+                                        ds.isUnderlineText = true
+                                    }
+                                }, start, start + label.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                        }
+                        linkSpan("Terms of Service", "https://studytimer.site/terms.html")
+                        linkSpan("Privacy Policy", "https://studytimer.site/privacy.html")
+                        text = spannable
+                        movementMethod = LinkMovementMethod.getInstance()
+                        highlightColor = Color.TRANSPARENT
+                    }
+
+                    googleBtn.setOnClickListener {
+                        googleBtn.isEnabled = false
+                        guestBtn.isEnabled = false
+                        val keepConfig = !skippedSetup
+                        if (keepConfig) {
+                            // Keep user's selected timer & goal config locally; skip enteredName so Google/cloud name is used
+                            val goalSecs = (selectedDailyHours * 3600L).coerceAtLeast(1800L)
+                            GoalHistoryManager.setDailyGoal(activity, goalSecs)
+                            val currentProfile = ProfileManager.getProfile(activity)
+                            ProfileManager.saveProfile(
+                                activity,
+                                currentProfile.copy(
+                                    targetExam = selectedFocus,
+                                    dailyGoalMinutes = selectedDailyHours * 60,
+                                    updatedAt = System.currentTimeMillis()
+                                )
+                            )
+                            activity.timerMode = selectedTimerMode
+                            val edit = prefs.edit()
+                                .putString("user_target_focus", selectedFocus)
+                                .putString("target_exam", selectedFocus)
+                                .putString("timer_mode", selectedTimerMode)
+                                .putString("timerMode", selectedTimerMode)
+                            if (selectedTimerMode == "STOPWATCH" && activity.currentTimerState == TimerState.IDLE) {
+                                activity.focusRemainingSecs = 0L
+                            } else if (selectedTimerMode == "COUNTDOWN" && activity.currentTimerState == TimerState.IDLE) {
+                                val studyMins = prefs.safeLong("study_interval_minutes", 25L)
+                                val countdownSecs = studyMins * 60L
+                                activity.focusCountdownSecs = countdownSecs
+                                activity.focusRemainingSecs = countdownSecs
+                                edit.putLong("focus_countdown_secs", countdownSecs)
+                                    .putLong("focus_remaining_secs", countdownSecs)
+                            }
+                            edit.apply()
+                            SubjectTagManager.seedDefaultSubjectsForExam(activity, selectedFocus)
+                        }
+
+                        activity.launchOnboardingGoogleSignIn(
+                            keepConfig = keepConfig,
+                            focus = selectedFocus,
+                            dailyHours = selectedDailyHours,
+                            timerMode = selectedTimerMode
+                        ) { success ->
+                            googleBtn.isEnabled = true
+                            guestBtn.isEnabled = true
+                            if (success) {
+                                prefs.edit().putBoolean("has_completed_onboarding_v2", true).apply()
+                                dialog.dismiss()
+                                activity.buildCurrentPanel()
+                            }
+                        }
+                    }
+
+                    guestBtn.setOnClickListener {
+                        AuthManager.setGuestMode(activity)
+                        finalizeOnboardingFn?.invoke()
+                    }
+
+                    contentContainer.addView(googleBtn)
+                    contentContainer.addView(guestBtn)
+                    contentContainer.addView(legalNotice)
                 }
             }
         }
         renderCurrentStepFn = { renderStep() }
+
+        fun finalizeGuestOnboarding() {
+            val typed = contentContainer.findViewWithTag<EditText>("name_input")?.text?.toString()?.trim()
+            if (!typed.isNullOrBlank()) {
+                enteredName = typed
+            }
+            val goalSecs = (selectedDailyHours * 3600L).coerceAtLeast(1800L)
+            GoalHistoryManager.setDailyGoal(activity, goalSecs)
+
+            val validName = if (enteredName.isNotBlank()) enteredName.trim() else "Student"
+            val currentProfile = ProfileManager.getProfile(activity)
+            val newProfile = currentProfile.copy(
+                displayName = validName,
+                lastApprovedDisplayName = validName,
+                targetExam = selectedFocus,
+                dailyGoalMinutes = selectedDailyHours * 60,
+                updatedAt = System.currentTimeMillis()
+            )
+            ProfileManager.saveProfile(activity, newProfile)
+
+            activity.timerMode = selectedTimerMode
+            val edit = prefs.edit()
+                .putString("custom_display_name", validName)
+                .putString("user_target_focus", selectedFocus)
+                .putString("target_exam", selectedFocus)
+                .putString("timer_mode", selectedTimerMode)
+                .putString("timerMode", selectedTimerMode)
+                .putBoolean("has_completed_onboarding_v2", true)
+
+            if (selectedTimerMode == "STOPWATCH" && activity.currentTimerState == TimerState.IDLE) {
+                activity.focusRemainingSecs = 0L
+            } else if (selectedTimerMode == "COUNTDOWN" && activity.currentTimerState == TimerState.IDLE) {
+                val studyMins = prefs.safeLong("study_interval_minutes", 25L)
+                val countdownSecs = studyMins * 60L
+                activity.focusCountdownSecs = countdownSecs
+                activity.focusRemainingSecs = countdownSecs
+                edit.putLong("focus_countdown_secs", countdownSecs)
+                    .putLong("focus_remaining_secs", countdownSecs)
+            }
+            edit.apply()
+
+            SubjectTagManager.seedDefaultSubjectsForExam(activity, selectedFocus)
+
+            dialog.dismiss()
+            activity.buildCurrentPanel()
+            val welcomeMsg = if (enteredName.isNotBlank()) "Welcome, ${enteredName.trim()}! Tap Start to begin your first session." else "Welcome to StudyTimer! Tap Start to begin."
+            AppToast.show(activity, welcomeMsg)
+        }
+        finalizeOnboardingFn = { finalizeGuestOnboarding() }
+        goToLoginStepFn = {
+            if (currentStep == 1) {
+                val typed = contentContainer.findViewWithTag<EditText>("name_input")?.text?.toString()?.trim()
+                if (!typed.isNullOrBlank()) {
+                    enteredName = typed
+                }
+            }
+            stepBeforeLogin = currentStep.coerceIn(1, 3)
+            skippedSetup = true
+            currentStep = 4
+            renderStep()
+        }
 
         primaryBtn.setOnClickListener {
             val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -858,46 +1182,31 @@ object OnboardingDialogHelper {
                 if (!typed.isNullOrBlank()) {
                     enteredName = typed
                 }
-                currentStep++
+                currentStep = 2
                 renderStep()
             } else if (currentStep == 2) {
-                currentStep++
+                currentStep = 3
                 renderStep()
-            } else {
-                // Finalize Onboarding
-                val goalSecs = (selectedDailyHours * 3600L).coerceAtLeast(1800L)
-                GoalHistoryManager.setDailyGoal(activity, goalSecs)
+            } else if (currentStep == 3) {
+                stepBeforeLogin = 3
+                skippedSetup = false
+                currentStep = 4
+                renderStep()
+            }
+        }
 
-                val validName = if (enteredName.isNotBlank()) enteredName.trim() else "Student"
-                val currentProfile = ProfileManager.getProfile(activity)
-                val newProfile = currentProfile.copy(
-                    displayName = validName,
-                    lastApprovedDisplayName = validName,
-                    targetExam = selectedFocus,
-                    dailyGoalMinutes = selectedDailyHours * 60,
-                    updatedAt = System.currentTimeMillis()
-                )
-                ProfileManager.saveProfile(activity, newProfile)
-
-                activity.timerMode = selectedTimerMode
-                if (selectedTimerMode == "STOPWATCH" && activity.currentTimerState == TimerState.IDLE) {
-                    activity.focusRemainingSecs = 0L
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                if (currentStep == 4) {
+                    currentStep = stepBeforeLogin.coerceIn(1, 3)
+                    renderStep()
+                } else if (currentStep > 1) {
+                    currentStep--
+                    renderStep()
                 }
-                prefs.edit()
-                    .putString("custom_display_name", validName)
-                    .putString("user_target_focus", selectedFocus)
-                    .putString("target_exam", selectedFocus)
-                    .putString("timer_mode", selectedTimerMode)
-                    .putString("timerMode", selectedTimerMode)
-                    .putBoolean("has_completed_onboarding_v2", true)
-                    .apply()
-
-                SubjectTagManager.seedDefaultSubjectsForExam(activity, selectedFocus)
-
-                dialog.dismiss()
-                activity.buildCurrentPanel()
-                val welcomeMsg = if (enteredName.isNotBlank()) "Welcome, ${enteredName.trim()}! Tap Start to begin your first session." else "Welcome to StudyTimer! Tap Start to begin."
-                AppToast.show(activity, welcomeMsg)
+                true
+            } else {
+                false
             }
         }
 

@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -157,6 +158,9 @@ class SubjectDialogHelper(private val host: MainActivity) {
                         SubjectTagManager.setSelectedSubTopic(host, subj.id, null)
                         if (host.currentTimerState != TimerState.IDLE) {
                             TimelineLogger.record(host, host.currentTimerState, subId = subj.id, subName = subj.name, subColor = subj.colorHex)
+                            if (host.currentTimerState == TimerState.STUDYING) {
+                                TimerSessionSyncHelper.syncPresence(host, host.lifecycleScope, true, subj.name, subj.colorHex)
+                            }
                             StudyWidgetProvider.refresh(host)
                             host.invalidateStatsCache()
                         }

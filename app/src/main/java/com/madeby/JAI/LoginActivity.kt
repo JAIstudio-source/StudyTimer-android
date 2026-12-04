@@ -75,6 +75,10 @@ class LoginActivity : AppCompatActivity() {
                 when (e.statusCode) {
                     com.google.android.gms.common.api.CommonStatusCodes.CANCELED -> {
                         // User explicitly pressed back on account chooser
+                        if (intent?.getBooleanExtra("from_onboarding", false) == true) {
+                            setResult(RESULT_CANCELED)
+                            finish()
+                        }
                     }
                     10 -> {
                         AppToast.show(this, "Google Sign-In (Code 10). Connecting via browser...", Toast.LENGTH_LONG)
@@ -301,6 +305,37 @@ class LoginActivity : AppCompatActivity() {
                     }
                 } else {
                     // Fresh cloud account with no existing backup: upload local study data to the account
+                    CloudSyncManager.syncDataToCloud(this@LoginActivity, force = true)
+                }
+
+                // If user configured goal & timer during onboarding, preserve those settings (while skipping name to avoid mismatch)
+                if (intent?.getBooleanExtra("from_onboarding", false) == true &&
+                    intent?.getBooleanExtra("onboarding_keep_config", false) == true
+                ) {
+                    val obFocus = intent.getStringExtra("onboarding_focus")
+                    val obHours = intent.getIntExtra("onboarding_daily_hours", 0)
+                    val obMode = intent.getStringExtra("onboarding_timer_mode")
+                    val sp = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+                    val spEdit = sp.edit()
+                    if (!obFocus.isNullOrBlank()) {
+                        spEdit.putString("user_target_focus", obFocus)
+                            .putString("target_exam", obFocus)
+                        SubjectTagManager.seedDefaultSubjectsForExam(this@LoginActivity, obFocus)
+                    }
+                    if (obHours > 0) {
+                        val goalSecs = (obHours * 3600L).coerceAtLeast(1800L)
+                        GoalHistoryManager.setDailyGoal(this@LoginActivity, goalSecs)
+                    }
+                    if (!obMode.isNullOrBlank()) {
+                        spEdit.putString("timer_mode", obMode)
+                            .putString("timerMode", obMode)
+                        if (obMode == "COUNTDOWN") {
+                            val secs = sp.safeLong("study_interval_minutes", 25L) * 60L
+                            spEdit.putLong("focus_countdown_secs", secs)
+                                .putLong("focus_remaining_secs", secs)
+                        }
+                    }
+                    spEdit.apply()
                     CloudSyncManager.syncDataToCloud(this@LoginActivity, force = true)
                 }
             } catch (e: Exception) {
@@ -548,6 +583,11 @@ class LoginActivity : AppCompatActivity() {
 
     private fun proceedToMain() {
         AuthManager.setOnboardingCompleted(this)
+        if (intent?.getBooleanExtra("from_onboarding", false) == true) {
+            setResult(RESULT_OK)
+            finish()
+            return
+        }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         }
