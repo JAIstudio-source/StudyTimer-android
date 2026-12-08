@@ -416,6 +416,369 @@ class BackupManager(private val context: Context) {
         return false
     }
 
+    /**
+     * Merges an exported backup JSON (supporting both legacy v1 and v2 schemas) into existing local
+     * data without wiping current progress, timelines, subjects, goals, or countdowns.
+     */
+    fun mergeDataFromJSON(uri: Uri, allowCloudSync: Boolean = true): Boolean {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                val jsonString = BufferedReader(InputStreamReader(inputStream)).readText()
+                val importedJsonObject = JSONObject(jsonString)
+                mergeDataFromJsonObject(importedJsonObject, allowCloudSync)
+            } ?: false
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to merge backup JSON from $uri", e)
+            false
+        }
+    }
+
+    internal fun mergeDataFromJsonObject(importedJsonObject: JSONObject, allowCloudSync: Boolean = true): Boolean {
+        return try {
+            createPreAuthSafetySnapshot("pre_merge")
+
+            // 1. Merge TimelineLogger entries (supports String or JSONArray in older exports)
+            val timelineRaw = when (val raw = importedJsonObject.opt("focus_timeline")) {
+                is JSONArray -> raw.toString()
+                is String -> raw
+                else -> ""
+            }
+            if (timelineRaw.isNotBlank()) {
+                val localTimeline = TimelineLogger.load(context)
+                val importedEntries = parseTimelineJson(timelineRaw)
+                if (importedEntries.isNotEmpty()) {
+                    val mergedTimeline = TimelineLogger.mergeAndDeduplicate(localTimeline, importedEntries)
+                    TimelineLogger.importRaw(context, timelineToJsonString(mergedTimeline))
+                }
+            }
+
+            // 2. Merge StudyTimerPrefs (preserving active session & older-export day totals)
+            mergePreferencesFromBackup(importedJsonObject)
+
+            // 3. Merge Subject Tags (handles nested subject_tags_data, __subject_tags_data__, and legacy top-level keys)
+            mergeSubjectTagsFromBackup(importedJsonObject)
+
+            // 4. Merge Exam Countdowns (handles String or JSONArray)
+            mergeExamCountdownsFromBackup(importedJsonObject)
+
+            val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            val isTimerActive = (sharedPrefs.safeString("timerState", "IDLE") ?: "IDLE") != "IDLE" ||
+                sharedPrefs.safeLong("accumulatedStudy", 0L) > 0L ||
+                sharedPrefs.safeLong("currentBreakSeconds", 0L) > 0L
+            if (!isTimerActive) {
+                StatsEngine(context).sanitizeAndHealHistoricalTotals()
+            }
+            markDataModified()
+            runSilentAutoBackup()
+
+            if (allowCloudSync && AuthManager.isLoggedIn(context)) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    val res = CloudSyncManager.syncWithConflictCheck(context)
+                    if (res is CloudSyncManager.SyncCheckResult.Conflict) {
+                        Log.w(TAG, "Post-merge cloud sync skipped due to newer cloud data (cloudTs=${res.cloudTimestamp}, localTs=${res.localTimestamp})")
+                    }
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to merge backup JSON object", e)
+            false
+        }
+    }
+
+    private fun mergePreferencesFromBackup(importedJsonObject: JSONObject) {
+        val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val editor = sharedPrefs.edit()
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val todayStr = sdf.format(Date())
+        val localTimerState = sharedPrefs.safeString("timerState", "IDLE") ?: "IDLE"
+        val hasActiveLocalSession = localTimerState != "IDLE" ||
+            sharedPrefs.safeLong("accumulatedStudy", 0L) > 0L ||
+            sharedPrefs.safeLong("currentBreakSeconds", 0L) > 0L
+
+        val timelineEntries = TimelineLogger.load(context)
+        val timelineDates = timelineEntries.map { sdf.format(Date(it.timestamp)) }.toSet()
+        val statsEngine = StatsEngine(context)
+        val excludedKeys = setOf(
+            "timerState", "pre_pause_state", "prePauseState",
+            "accumulatedStudy", "currentBreakSeconds", "lastTimestamp", "focus_remaining_secs",
+            "streak_last_calculated", "focus_timeline", "subject_tags_data", "__subject_tags_data__",
+            "exam_countdowns_json", "__exam_countdowns_data__", "custom_subjects_json",
+            "schema_version", "backup_created_at", "last_modified_timestamp", "snapshot_tag",
+            "active_room_json", "last_joined_room_json", "user_created_rooms_json", "dev_mock_active", "dev_mock_rooms_json"
+        )
+
+        val keys = importedJsonObject.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (k in excludedKeys || k.startsWith("dev_mock_members_")) continue
+
+            when {
+                k.endsWith("_focus_total") || k.endsWith("_break_total") -> {
+                    val isFocus = k.endsWith("_focus_total")
+                    val dateStr = if (isFocus) k.removeSuffix("_focus_total") else k.removeSuffix("_break_total")
+                    if (dateStr == todayStr && hasActiveLocalSession) continue
+
+                    val localVal = sharedPrefs.safeLong(k, 0L)
+                    val importedVal = importedJsonObject.optLong(k, 0L)
+                    val (sessions, breaks) = if (timelineDates.contains(dateStr)) {
+                        statsEngine.dayBlocks(dateStr, timelineEntries)
+                    } else {
+                        emptyList<BlockInfo>() to emptyList<BlockInfo>()
+                    }
+                    val hasClosedBlock = if (isFocus) sessions.any { !it.running } else breaks.any { !it.running }
+                    if (hasClosedBlock) {
+                        val derivedVal = if (isFocus) sessions.filter { !it.running }.sumOf { it.secs } else breaks.filter { !it.running }.sumOf { it.secs }
+                        editor.putLong(k, derivedVal)
+                    } else {
+                        val maxVal = maxOf(localVal, importedVal)
+                        editor.putLong(k, maxVal)
+                        if (importedVal > localVal && importedVal > 0L && !timelineDates.contains(dateStr)) {
+                            TimelineLogger.appendBlockForDay(
+                                context = context,
+                                dateStr = dateStr,
+                                durationSecs = importedVal,
+                                state = if (isFocus) "MANUAL_FOCUS" else "MANUAL_BREAK"
+                            )
+                        }
+                    }
+                }
+                k == "session_goals_json" -> {
+                    val localGoals = sharedPrefs.safeString("session_goals_json", "[]") ?: "[]"
+                    val importedGoals = when (val raw = importedJsonObject.opt(k)) {
+                        is JSONArray -> raw.toString()
+                        is String -> raw
+                        else -> "[]"
+                    }
+                    val merged = CloudSyncMergeEngine.mergeJsonArrayById(localGoals, importedGoals) { e ->
+                        Log.w(TAG, "Failed to merge session_goals_json from backup", e)
+                    }
+                    if (merged != null) editor.putString(k, merged)
+                }
+                k.endsWith("_planner_snapshot") -> {
+                    if (!sharedPrefs.contains(k) || sharedPrefs.safeString(k, "[]") == "[]") {
+                        val rawSnap = when (val raw = importedJsonObject.opt(k)) {
+                            is JSONArray -> raw.toString()
+                            is String -> raw
+                            else -> "[]"
+                        }
+                        editor.putString(k, rawSnap)
+                    }
+                }
+                k == "daily_goal_history_json" -> {
+                    val localHist = sharedPrefs.safeString("daily_goal_history_json", "[]") ?: "[]"
+                    val importedHist = when (val raw = importedJsonObject.opt(k)) {
+                        is JSONArray -> raw.toString()
+                        is String -> raw
+                        else -> "[]"
+                    }
+                    if (importedHist.isNotBlank() && importedHist != "[]") {
+                        editor.putString(k, GoalHistoryManager.mergeCloudHistory(localHist, importedHist))
+                    }
+                }
+                k == "daily_goal_durations_json" -> {
+                    val localDur = sharedPrefs.safeString("daily_goal_durations_json", "{}") ?: "{}"
+                    val importedDur = when (val raw = importedJsonObject.opt(k)) {
+                        is JSONObject -> raw.toString()
+                        is String -> raw
+                        else -> "{}"
+                    }
+                    val merged = CloudSyncMergeEngine.mergeNestedMaxLongMaps(localDur, importedDur) { e ->
+                        Log.w(TAG, "Failed to merge daily_goal_durations_json from backup", e)
+                    }
+                    if (merged != null) editor.putString(k, merged)
+                }
+                !sharedPrefs.contains(k) -> {
+                    applySinglePrefFromBackup(k, importedJsonObject.get(k), editor)
+                }
+            }
+        }
+        editor.commit()
+    }
+
+    private fun applySinglePrefFromBackup(
+        key: String,
+        rawVal: Any,
+        editor: android.content.SharedPreferences.Editor
+    ) {
+        if (key in stringSetPrefKeys) {
+            val set = HashSet<String>()
+            when (rawVal) {
+                is JSONArray -> {
+                    for (i in 0 until rawVal.length()) {
+                        val s = rawVal.optString(i)
+                        if (s.isNotBlank()) set.add(s)
+                    }
+                }
+                is String -> {
+                    val trimmed = rawVal.trim()
+                    if (trimmed.startsWith("[")) {
+                        runCatching {
+                            val arr = JSONArray(trimmed)
+                            for (i in 0 until arr.length()) {
+                                val s = arr.optString(i)
+                                if (s.isNotBlank()) set.add(s)
+                            }
+                        }
+                    } else {
+                        trimmed.removeSurrounding("[", "]")
+                            .split(",")
+                            .map { it.trim().removeSurrounding("\"").removeSurrounding("'") }
+                            .filter { it.isNotEmpty() }
+                            .forEach { set.add(it) }
+                    }
+                }
+            }
+            editor.putStringSet(key, set)
+        } else {
+            when (rawVal) {
+                is Number -> {
+                    if (key in intPrefKeys) {
+                        editor.putInt(key, rawVal.toInt())
+                    } else if (key in SyncPrefSchema.FLOAT_PREF_KEYS || rawVal is Double || rawVal is Float) {
+                        editor.putFloat(key, rawVal.toFloat())
+                    } else if (key in stringPrefKeys) {
+                        editor.putString(key, rawVal.toString())
+                    } else {
+                        editor.putLong(key, rawVal.toLong())
+                    }
+                }
+                is String -> editor.putString(key, rawVal)
+                is Boolean -> editor.putBoolean(key, rawVal)
+                is JSONArray -> editor.putString(key, rawVal.toString())
+                is JSONObject -> editor.putString(key, rawVal.toString())
+            }
+        }
+    }
+
+    private fun mergeSubjectTagsFromBackup(importedJsonObject: JSONObject) {
+        try {
+            val subjectJsonObj = importedJsonObject.optJSONObject("subject_tags_data")
+                ?: runCatching {
+                    val raw = importedJsonObject.optString("__subject_tags_data__", "")
+                    if (raw.isNotEmpty()) JSONObject(raw) else null
+                }.getOrNull()
+                ?: runCatching {
+                    val raw = importedJsonObject.optString("subject_tags_data", "")
+                    if (raw.isNotEmpty()) JSONObject(raw) else null
+                }.getOrNull()
+
+            val legacyTopSubjects = when (val raw = importedJsonObject.opt("custom_subjects_json")) {
+                is JSONArray -> raw.toString()
+                is String -> raw
+                else -> ""
+            }
+
+            if (subjectJsonObj == null && legacyTopSubjects.isBlank()) return
+
+            val subPrefs = context.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE)
+            val subEditor = subPrefs.edit()
+
+            val importedSubjects = subjectJsonObj?.let { obj ->
+                when (val raw = obj.opt("custom_subjects_json")) {
+                    is JSONArray -> raw.toString()
+                    is String -> raw
+                    else -> ""
+                }
+            }?.takeIf { it.isNotBlank() } ?: legacyTopSubjects
+
+            if (importedSubjects.isNotBlank() && importedSubjects != "[]") {
+                val localSubjects = subPrefs.getString("custom_subjects_json", "[]") ?: "[]"
+                val mergedSubjects = CloudSyncMergeEngine.mergeJsonArrayById(localSubjects, importedSubjects) { e ->
+                    Log.w(TAG, "Failed to merge custom_subjects_json from backup", e)
+                }
+                if (mergedSubjects != null) {
+                    subEditor.putString("custom_subjects_json", mergedSubjects)
+                }
+            }
+
+            if (subjectJsonObj != null) {
+                val importedDur = subjectJsonObj.optString("subject_daily_durations_json", "")
+                if (importedDur.isNotBlank() && importedDur != "{}") {
+                    val localDur = subPrefs.getString("subject_daily_durations_json", "{}") ?: "{}"
+                    val mergedDur = CloudSyncMergeEngine.mergeNestedMaxLongMaps(localDur, importedDur) { e ->
+                        Log.w(TAG, "Failed to merge subject_daily_durations_json from backup", e)
+                    }
+                    if (mergedDur != null) {
+                        subEditor.putString("subject_daily_durations_json", mergedDur)
+                    }
+                }
+
+                val importedHidden = subjectJsonObj.opt("hidden_subjects_set")
+                if (importedHidden != null) {
+                    val localHidden = subPrefs.getStringSet("hidden_subjects_set", emptySet())?.toMutableSet() ?: mutableSetOf()
+                    when (importedHidden) {
+                        is JSONArray -> {
+                            for (i in 0 until importedHidden.length()) {
+                                val s = importedHidden.optString(i)
+                                if (s.isNotBlank()) localHidden.add(s)
+                            }
+                        }
+                        is String -> {
+                            importedHidden.trim().removeSurrounding("[", "]")
+                                .split(",")
+                                .map { it.trim().removeSurrounding("\"").removeSurrounding("'") }
+                                .filter { it.isNotEmpty() }
+                                .forEach { localHidden.add(it) }
+                        }
+                    }
+                    subEditor.putStringSet("hidden_subjects_set", localHidden)
+                }
+
+                val subKeys = subjectJsonObj.keys()
+                while (subKeys.hasNext()) {
+                    val k = subKeys.next()
+                    if (k in setOf("custom_subjects_json", "subject_daily_durations_json", "hidden_subjects_set", "subjects_seeded_by_onboarding")) continue
+                    if (!subPrefs.contains(k)) {
+                        when (val v = subjectJsonObj.get(k)) {
+                            is Boolean -> subEditor.putBoolean(k, v)
+                            is String -> subEditor.putString(k, v)
+                            is Number -> subEditor.putLong(k, v.toLong())
+                            is JSONArray -> subEditor.putString(k, v.toString())
+                            is JSONObject -> subEditor.putString(k, v.toString())
+                        }
+                    }
+                }
+            }
+
+            subEditor.putBoolean("subjects_seeded_by_onboarding", false)
+            subEditor.commit()
+            SubjectTagManager.invalidateCache()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to merge subject tags from backup JSON", e)
+        }
+    }
+
+    private fun mergeExamCountdownsFromBackup(importedJsonObject: JSONObject) {
+        try {
+            val raw = when {
+                importedJsonObject.has("exam_countdowns_json") -> when (val v = importedJsonObject.opt("exam_countdowns_json")) {
+                    is JSONArray -> v.toString()
+                    is String -> v
+                    else -> ""
+                }
+                importedJsonObject.has("__exam_countdowns_data__") -> when (val v = importedJsonObject.opt("__exam_countdowns_data__")) {
+                    is JSONArray -> v.toString()
+                    is String -> v
+                    else -> ""
+                }
+                else -> ""
+            }
+            if (raw.isNotBlank() && raw != "[]") {
+                val examPrefs = context.getSharedPreferences("studytimer_exam_countdowns", Context.MODE_PRIVATE)
+                val localExams = examPrefs.getString("exams_list_json", "[]") ?: "[]"
+                val merged = CloudSyncMergeEngine.mergeJsonArrayById(localExams, raw) { e ->
+                    Log.w(TAG, "Failed to merge exam_countdowns_json from backup", e)
+                }
+                if (merged != null) {
+                    examPrefs.edit().putString("exams_list_json", merged).commit()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to merge exam countdowns from backup JSON", e)
+        }
+    }
+
     private val intPrefKeys get() = SyncPrefSchema.INT_PREF_KEYS
     private val stringPrefKeys get() = SyncPrefSchema.STRING_PREF_KEYS
     private val stringSetPrefKeys get() = SyncPrefSchema.STRING_SET_PREF_KEYS

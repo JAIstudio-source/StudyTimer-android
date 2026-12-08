@@ -443,8 +443,23 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
                 if (selectedPeriod == LeaderboardPeriod.DAILY && fetchResult.isSuccess && !currentUserId.isNullOrBlank()) {
                     val remoteSelf = fetchResult.getOrNull()?.firstOrNull { it.userId == currentUserId }
                     if (remoteSelf != null && remoteSelf.totalSeconds > todayRealSecs) {
-                        LeaderboardManager.reconcileRemoteAdminBonus(host, todayStr, remoteSelf.totalSeconds)
-                        todayRealSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(host, todayStr).toInt()
+                        val remote = LeaderboardManager.fetchRemoteDailyTotal(host, currentUserId, todayStr)
+                        val updatedSecs = LeaderboardManager.reconcileRemoteLeaderboardState(host, todayStr, remote, todayRealSecs)
+                        if (remote != null && !remote.isAdminAdjusted && updatedSecs < remote.totalSeconds) {
+                            val sp = host.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+                            val isStudying = (sp.getString("timerState", "IDLE") == "STUDYING")
+                            val curSub = SubjectTagManager.getSelectedSubject(host)
+                            LeaderboardManager.overrideLeaderboardDailyTotal(
+                                host,
+                                totalSeconds = updatedSecs,
+                                isStudying = isStudying,
+                                subject = curSub.name,
+                                color = curSub.colorHex,
+                                forceOverride = true,
+                                studyDate = todayStr
+                            )
+                        }
+                        todayRealSecs = updatedSecs
                     }
                 }
 

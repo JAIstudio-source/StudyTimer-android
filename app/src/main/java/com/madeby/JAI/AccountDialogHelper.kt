@@ -344,9 +344,26 @@ class AccountDialogHelper(private val activity: MainActivity) {
             setPadding(0, dp(8), 0, 0)
         })
 
+        val mergeBtn = Button(activity).apply {
+            text = "MERGE WITH CURRENT DATA"
+            setTextColor(ThemeCoordinator.getContrastColor(themeCoordinator.primaryColor))
+            textSize = 12.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = activity.rippleBackground(themeCoordinator.primaryColor)
+            setOnClickListener {
+                dialog.dismiss()
+                performImportWithCloudConflictCheck(uri, merge = true)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(48)
+            ).apply { setMargins(0, dp(18), 0, 0) }
+        }
+        content.addView(mergeBtn)
+
         val buttonRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(18), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
         val cancelBtn = Button(activity).apply {
             text = activity.getString(R.string.btn_cancel_upper)
@@ -355,20 +372,20 @@ class AccountDialogHelper(private val activity: MainActivity) {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 40), 50f)
             setOnClickListener { dialog.dismiss() }
-            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(0, 0, dp(8), 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(0, 0, dp(6), 0) }
         }
         val restoreBtn = Button(activity).apply {
-            text = if (isOlderThanLocal) "REVERT & RESTORE" else activity.getString(R.string.btn_restore)
-            val btnColor = if (isOlderThanLocal) Color.parseColor("#F59E0B") else themeCoordinator.primaryColor
-            setTextColor(ThemeCoordinator.getContrastColor(btnColor))
+            text = if (isOlderThanLocal) "REPLACE (OLDER)" else "REPLACE ALL"
+            val btnColor = if (isOlderThanLocal) Color.parseColor("#F59E0B") else Color.parseColor("#EF4444")
+            setTextColor(Color.WHITE)
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             background = activity.rippleBackground(btnColor)
             setOnClickListener {
                 dialog.dismiss()
-                performImportWithCloudConflictCheck(uri)
+                performImportWithCloudConflictCheck(uri, merge = false)
             }
-            layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(8), 0, 0, 0) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(6), 0, 0, 0) }
         }
         buttonRow.addView(cancelBtn)
         buttonRow.addView(restoreBtn)
@@ -381,10 +398,14 @@ class AccountDialogHelper(private val activity: MainActivity) {
         }
     }
 
-    private fun performImportWithCloudConflictCheck(uri: Uri) {
+    private fun performImportWithCloudConflictCheck(uri: Uri, merge: Boolean = false) {
         activity.lifecycleScope.launch {
             val success = withContext(Dispatchers.IO) {
-                backupManager.importDataFromJSON(uri, allowCloudSync = false)
+                if (merge) {
+                    backupManager.mergeDataFromJSON(uri, allowCloudSync = false)
+                } else {
+                    backupManager.importDataFromJSON(uri, allowCloudSync = false)
+                }
             }
             if (activity.isFinishing || activity.isDestroyed) return@launch
             if (!success) {

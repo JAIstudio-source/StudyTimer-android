@@ -372,7 +372,9 @@ class StatsEngine(private val context: Context) {
         var modified = false
 
         for (dateStr in allDates) {
-            val isTimerActive = (prefs.safeString("timerState", "IDLE") ?: "IDLE") != "IDLE"
+            val isTimerActive = (prefs.safeString("timerState", "IDLE") ?: "IDLE") != "IDLE" ||
+                prefs.safeLong("accumulatedStudy", 0L) > 0L ||
+                prefs.safeLong("currentBreakSeconds", 0L) > 0L
             if (dateStr == todayStr && isTimerActive) continue
 
             val (sessions, breaks) = dayBlocks(dateStr, entries)
@@ -402,7 +404,9 @@ class StatsEngine(private val context: Context) {
     }
 
     fun reconcileDayTotals(dateStr: String) {
-        val timerActive = (prefs.safeString("timerState", "IDLE") ?: "IDLE") != "IDLE"
+        val timerActive = (prefs.safeString("timerState", "IDLE") ?: "IDLE") != "IDLE" ||
+            prefs.safeLong("accumulatedStudy", 0L) > 0L ||
+            prefs.safeLong("currentBreakSeconds", 0L) > 0L
         if (timerActive && dateStr == SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())) return
         val (sessions, breaks) = dayBlocks(dateStr)
         val focusSum = sessions.filter { !it.running }.sumOf { it.secs }

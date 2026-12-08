@@ -3,6 +3,8 @@ package com.madeby.JAI
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -30,9 +32,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
 
 /**
  * Premium Full-Screen FTUX Onboarding Wizard.
@@ -887,121 +891,74 @@ object OnboardingDialogHelper {
                     primaryBtn.text = "Continue →"
                 }
                 4 -> {
-                    // STEP 4: SAVE & SYNC (Google Login vs Guest Local)
+                    // STEP 4: SAVE & SYNC (Clean Google Login vs Guest Local)
                     val header = TextView(activity).apply {
-                        text = "Never lose your study time"
-                        textSize = 26f
+                        text = "Save your progress"
+                        textSize = 28f
                         typeface = theme.getAppTypeface(isBold = true)
                         setTextColor(textPrimary)
                         letterSpacing = -0.02f
                     }
                     val subtitle = TextView(activity).apply {
-                        text = "Sign in with Google to back up your sessions, streaks, and goals across devices — or keep everything stored locally on this device."
-                        textSize = 14.5f
+                        text = "Back up your focus sessions and streaks."
+                        textSize = 15.5f
                         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
                         setTextColor(textSecondary)
-                        setLineSpacing(dp(3).toFloat(), 1f)
-                        setPadding(0, dp(8), 0, dp(22))
+                        setPadding(0, dp(6), 0, dp(36))
                     }
                     contentContainer.addView(header)
                     contentContainer.addView(subtitle)
 
-                    // Value proposition card
-                    val benefitsCard = LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(dp(18), dp(16), dp(18), dp(16))
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(18).toFloat()
-                            setColor(tileBgNormal)
-                            setStroke(dp(1), tileBorderNormal)
-                        }
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            setMargins(0, 0, 0, dp(24))
-                        }
-                    }
-
-                    val benefits = listOf(
-                        "☁️" to ("Automatic Cloud Backup" to "Restore your study history anytime you switch phones or reinstall"),
-                        "🏆" to ("Leaderboard & Streaks" to "Sync your verified focus hours and compete with peers"),
-                        "⚡" to ("Instant Setup" to "Your selected goal and timer style stay ready right away")
-                    )
-
-                    benefits.forEachIndexed { idx, (icon, pair) ->
-                        val row = LinearLayout(activity).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                            if (idx > 0) setPadding(0, dp(14), 0, 0)
-                        }
-                        val iconTv = TextView(activity).apply {
-                            text = icon
-                            textSize = 20f
-                            gravity = Gravity.CENTER
-                            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                                setMargins(0, 0, dp(12), 0)
-                            }
-                        }
-                        val col = LinearLayout(activity).apply {
-                            orientation = LinearLayout.VERTICAL
-                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                        }
-                        col.addView(TextView(activity).apply {
-                            text = pair.first
-                            textSize = 14.5f
-                            typeface = theme.getAppTypeface(isBold = true)
-                            setTextColor(textPrimary)
-                        })
-                        col.addView(TextView(activity).apply {
-                            text = pair.second
-                            textSize = 12.5f
-                            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-                            setTextColor(textSecondary)
-                            setPadding(0, dp(2), 0, 0)
-                        })
-                        row.addView(iconTv)
-                        row.addView(col)
-                        benefitsCard.addView(row)
-                    }
-                    contentContainer.addView(benefitsCard)
-
-                    val googleBtn = Button(activity).apply {
+                    val googleBtn = MaterialButton(dialog.context).apply {
                         text = "Continue with Google"
                         contentDescription = "Onboarding Google sign in"
                         isAllCaps = false
                         textSize = 15.5f
-                        typeface = theme.getAppTypeface(isBold = true)
-                        setTextColor(onPrimaryText)
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(16).toFloat()
-                            setColor(primary)
-                        }
+                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        setTextColor(0xFF1F1F1F.toInt())
+                        backgroundTintList = ColorStateList.valueOf(Color.WHITE)
+                        strokeColor = ColorStateList.valueOf(
+                            if (isDark) 0xFFE2E8F0.toInt() else 0xFFDADCE0.toInt()
+                        )
+                        strokeWidth = dp(1)
+                        cornerRadius = dp(26)
+                        elevation = dp(1).toFloat()
+                        rippleColor = ColorStateList.valueOf(0x140F172A)
+                        icon = ContextCompat.getDrawable(activity, R.drawable.ic_google_logo)
+                        iconTint = null
+                        iconSize = dp(20)
+                        iconPadding = dp(12)
+                        iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                        insetTop = 0
+                        insetBottom = 0
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
-                            dp(54)
+                            dp(52)
                         ).apply {
                             setMargins(0, 0, 0, dp(12))
                         }
                     }
 
-                    val guestBtn = Button(activity).apply {
-                        text = "Continue as Guest (Keep Data Local)"
+                    val guestBtn = MaterialButton(dialog.context).apply {
+                        text = "Continue as Guest"
                         contentDescription = "Onboarding continue as guest"
                         isAllCaps = false
                         textSize = 14.5f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         setTextColor(textPrimary)
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(16).toFloat()
-                            setColor(tileBgNormal)
-                            setStroke(dp(1), tileBorderNormal)
-                        }
+                        backgroundTintList = ColorStateList.valueOf(tileBgNormal)
+                        strokeColor = ColorStateList.valueOf(tileBorderNormal)
+                        strokeWidth = dp(1)
+                        cornerRadius = dp(26)
+                        elevation = 0f
+                        rippleColor = ColorStateList.valueOf(if (isDark) 0x20FFFFFF else 0x100F172A)
+                        insetTop = 0
+                        insetBottom = 0
                         layoutParams = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             dp(52)
                         ).apply {
-                            setMargins(0, 0, 0, dp(16))
+                            setMargins(0, 0, 0, dp(20))
                         }
                     }
 

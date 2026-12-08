@@ -981,6 +981,34 @@ object LeaderboardManager {
     }
 
     /**
+     * Reconciles local verified focus seconds with the remote [daily_leaderboard] row:
+     * - Only adopts a higher remote total as an admin bonus when [remote.isAdminAdjusted] is true.
+     * - If [remote.isAdminAdjusted] is false, clears any stale local admin bonus for [dateStr]
+     *   so non-admin spikes cannot lock a user at 24h.
+     */
+    internal fun reconcileRemoteLeaderboardState(
+        context: Context,
+        dateStr: String,
+        remote: RemoteDailyTotal?,
+        localVerifiedSecs: Int = getRealTimerFocusSecondsForDate(context, dateStr).toInt()
+    ): Int {
+        if (remote == null) return localVerifiedSecs
+        if (remote.isAdminAdjusted) {
+            if (remote.totalSeconds > localVerifiedSecs) {
+                reconcileRemoteAdminBonus(context, dateStr, remote.totalSeconds)
+                return getRealTimerFocusSecondsForDate(context, dateStr).toInt()
+            }
+            return localVerifiedSecs
+        }
+        val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        if (prefs.getLong("admin_leaderboard_bonus_secs_$dateStr", 0L) > 0L) {
+            clearAdminLeaderboardBonus(context, dateStr)
+            return getRealTimerFocusSecondsForDate(context, dateStr).toInt()
+        }
+        return localVerifiedSecs
+    }
+
+    /**
      * Records an admin-matched bonus when Supabase has a higher total_seconds than local verified sessions,
      * so subsequent study sessions add on top of the admin-matched total instead of reverting it.
      */
@@ -1091,10 +1119,7 @@ object LeaderboardManager {
         var verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
         if (!userId.isNullOrBlank()) {
             val remote = fetchRemoteDailyTotal(context, userId, todayStr)
-            if (remote != null && remote.isAdminAdjusted && remote.totalSeconds > verifiedSecs) {
-                reconcileRemoteAdminBonus(context, todayStr, remote.totalSeconds)
-                verifiedSecs = getRealTimerFocusSecondsForDate(context, todayStr).toInt()
-            }
+            verifiedSecs = reconcileRemoteLeaderboardState(context, todayStr, remote, verifiedSecs)
         }
         val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val timerState = prefs.getString("timerState", "IDLE") ?: "IDLE"

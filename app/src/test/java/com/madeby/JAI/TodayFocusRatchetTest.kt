@@ -369,4 +369,38 @@ class TodayFocusRatchetTest {
         assertEquals("Case 4: second call todayBreak must stay 0", 0L, snap4_2.todayBreak)
         assertFalse("Case 4: second call must not fire listener on ${todayStr}_break_total", listenerFired)
     }
+
+    @Test
+    fun `reconcileDayTotals does not commit closed pre-break block while accumulatedStudy is non-zero`() {
+        TimelineLogger.invalidate()
+        File(tempFolder.root, "focus_timeline.json").delete()
+
+        val fakePrefs = FakeSharedPreferences(
+            mutableMapOf(
+                "${todayStr}_focus_total" to 0L,
+                "accumulatedStudy" to 1800L,
+                "timerState" to "IDLE"
+            )
+        )
+        val context = createMockContext(fakePrefs)
+
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 10)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startMs = cal.timeInMillis
+        val breakMs = startMs + 1_800_000L
+        TimelineLogger.recordRaw(context, "STUDYING", timestamp = startMs)
+        TimelineLogger.recordRaw(context, "BREAK", timestamp = breakMs)
+
+        val statsEngine = StatsEngine(context)
+        statsEngine.reconcileDayTotals(todayStr)
+        assertEquals(0L, fakePrefs.getLong("${todayStr}_focus_total", -1L))
+
+        fakePrefs.edit().putLong("accumulatedStudy", 0L).apply()
+        statsEngine.reconcileDayTotals(todayStr)
+        assertEquals(1800L, fakePrefs.getLong("${todayStr}_focus_total", -1L))
+    }
 }

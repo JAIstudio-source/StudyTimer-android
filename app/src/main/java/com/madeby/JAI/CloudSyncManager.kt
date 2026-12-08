@@ -303,10 +303,7 @@ object CloudSyncManager {
             val todayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
             var effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
             val remote = LeaderboardManager.fetchRemoteDailyTotal(context, userId, todayKeyFmt)
-            if (remote != null && remote.isAdminAdjusted && remote.totalSeconds > effectiveSecs) {
-                LeaderboardManager.reconcileRemoteAdminBonus(context, todayKeyFmt, remote.totalSeconds)
-                effectiveSecs = LeaderboardManager.getRealTimerFocusSecondsForDate(context, todayKeyFmt).toInt()
-            }
+            effectiveSecs = LeaderboardManager.reconcileRemoteLeaderboardState(context, todayKeyFmt, remote, effectiveSecs)
 
             val publicAvatar = ProfileManager.getPublicAvatarUrl(context)
                 .ifBlank { userName.firstOrNull()?.uppercaseChar()?.toString() ?: "S" }
@@ -424,21 +421,31 @@ object CloudSyncManager {
         val keys = cloudPrefs.keys()
         val timelineEntries = TimelineLogger.load(context)
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val todayStr = sdf.format(Date())
+        val localTimerState = sharedPrefs.safeString("timerState", "IDLE") ?: "IDLE"
+        val localAccumulatedStudy = sharedPrefs.safeLong("accumulatedStudy", 0L)
+        val localCurrentBreak = sharedPrefs.safeLong("currentBreakSeconds", 0L)
+        val hasActiveLocalSession = localTimerState != "IDLE" || localAccumulatedStudy > 0L || localCurrentBreak > 0L
         val timelineDates = timelineEntries.map { sdf.format(Date(it.timestamp)) }.toSet()
         var pendingCloudGoal: Long? = null
 
         while (keys.hasNext()) {
             val k = keys.next()
             when {
-                k == "timerState" -> editor.putString(k, "IDLE")
-                k == "pre_pause_state" || k == "prePauseState" -> editor.putString("pre_pause_state", "STUDYING")
+                k == "timerState" -> if (!hasActiveLocalSession) editor.putString(k, "IDLE")
+                k == "pre_pause_state" || k == "prePauseState" -> if (!hasActiveLocalSession) editor.putString("pre_pause_state", "STUDYING")
                 k in listOf("accumulatedStudy", "currentBreakSeconds", "lastTimestamp", "focus_remaining_secs", "__subject_tags_data__", "__exam_countdowns_data__", "__user_profile__") -> Unit
                 k.endsWith("_focus_total") || k.endsWith("_break_total") -> {
+                    val isFocus = k.endsWith("_focus_total")
+                    val dateStr = if (isFocus) k.removeSuffix("_focus_total") else k.removeSuffix("_break_total")
+                    if (dateStr == todayStr && hasActiveLocalSession) {
+                        // Never overwrite today's committed total from closed timeline blocks while an active
+                        // session (STUDYING, BREAK, or PAUSED) still holds pre-break/pre-pause time in accumulatedStudy.
+                        continue
+                    }
                     val localVal = sharedPrefs.safeLong(k, 0L)
                     val cloudVal = cloudPrefs.optLong(k, 0L)
                     val prefVal = maxOf(localVal, cloudVal)
-                    val isFocus = k.endsWith("_focus_total")
-                    val dateStr = if (isFocus) k.removeSuffix("_focus_total") else k.removeSuffix("_break_total")
                     val (sessions, breaks) = if (timelineDates.contains(dateStr)) {
                         StatsEngine(context).dayBlocks(dateStr, timelineEntries)
                     } else {
