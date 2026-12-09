@@ -18,7 +18,7 @@ object SyncPrefSchema {
         "timerState", "pre_pause_state", "prePauseState", "timer_mode", "timerMode",
         "selected_theme_key", "time_format_pref", "custom_display_name", "auth_user_name",
         "auth_profile_image_uri", "profile_bio", "profile_study_target_grade",
-        "profile_field_of_study", "profile_avatar_url"
+        "profile_field_of_study", "profile_avatar_url", PyqSessionStore.KEY_SESSIONS_JSON
     )
 
     val STRING_SET_PREF_KEYS = setOf(

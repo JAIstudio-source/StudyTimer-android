@@ -284,6 +284,7 @@ class StatsPanelBuilder(private val host: MainActivity) {
 
         if (tab == AppStatsTab.TIMELINE) {
             CalendarTimeline(host).build(content, snap, todayStr)
+            PyqHistorySectionHelper.build(host, content)
         } else {
             renderOverviewTabContent(content, snap)
         }

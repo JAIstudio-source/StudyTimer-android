@@ -2506,7 +2506,11 @@ class MainActivity : AppCompatActivity() {
                     (currentTimerState == TimerState.PAUSED && prePauseState == TimerState.BREAK)
                 val showCountdown = (timerMode == "COUNTDOWN" || isLectureModeActive) && isStudying
 
+                val isPyqActive = PyqTimerCoordinator.isPyqMode(timerMode) && isStudying
                 val nextStudyText = when {
+                    isPyqActive -> PyqSessionStore.formatClock(
+                        PyqTimerCoordinator.getCurrentQuestionElapsedSecs(this@MainActivity, accumulatedStudy)
+                    )
                     showCountdown -> {
                         if (focusRemainingSecs < 0L) {
                             "+${formatCountdown(-focusRemainingSecs)}"
@@ -2525,6 +2529,7 @@ class MainActivity : AppCompatActivity() {
                 val breakRemainingSecs = sharedPrefs.getLong("break_remaining_secs", 0L)
 
                 val nextBreakText = when {
+                    isPyqActive -> "Total ${formatTime(accumulatedStudy)}"
                     isBreaking && timerMode == "COUNTDOWN" && breakCountdownSecs > 0L -> {
                         formatCountdown(breakRemainingSecs)
                     }
@@ -2697,6 +2702,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    internal fun handleNextQuestion() {
+        if (currentTimerState != TimerState.STUDYING || !PyqTimerCoordinator.isPyqMode(timerMode)) return
+        PyqTimerCoordinator.recordNextQuestion(this, accumulatedStudy)
+        try { rootLayout.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (_: Exception) {}
+        if (hasTimerDisplays()) {
+            studyTimerDisplay.text = "00:00"
+        }
+        updateVisualStyles()
+    }
+
     internal fun handlePause() {
         if (!canExecuteAction()) return
         dismissGestureHint()
@@ -2806,6 +2821,17 @@ class MainActivity : AppCompatActivity() {
         lectureEndDialog = null
         val savedStudy = accumulatedStudy
         val savedBreak = currentBreakSeconds
+        val pyqSessionRecord = if (PyqTimerCoordinator.isPyqMode(timerMode)) {
+            if (silent) {
+                PyqTimerCoordinator.clearActiveState(this)
+                null
+            } else {
+                val sub = SubjectTagManager.getSelectedSubject(this)
+                PyqTimerCoordinator.finalizeSession(this, savedStudy, sub.id, sub.name, sub.colorHex)
+            }
+        } else {
+            null
+        }
 
         // Safely update today's focus and break totals in SharedPreferences immediately,
         // ensuring Today's Focus in Insights never drops or starts from zero.
@@ -2903,6 +2929,9 @@ class MainActivity : AppCompatActivity() {
         }
         StudyWidgetProvider.refresh(this)
         checkCelebration()
+        if (pyqSessionRecord != null) {
+            PyqReportDialogHelper.show(this, pyqSessionRecord)
+        }
     }
 
     internal fun updateKeepScreenOn() {

@@ -229,6 +229,7 @@ class TimerService : Service() {
             if (action == ACTION_STOP) {
                 handleStop(alreadyFinalized = alreadyFinalized)
             } else {
+                PyqTimerCoordinator.clearActiveState(this)
                 handleStopSilent(alreadyFinalized = alreadyFinalized)
             }
             return START_NOT_STICKY
@@ -370,12 +371,16 @@ class TimerService : Service() {
                             .apply()
                     }
                     else -> {
-                        // STOPWATCH or manual start
+                        // STOPWATCH, PYQ_PRACTICE, or manual start
                         focusRemainingSecs = 0L
                         focusCountdownSecs = 0L
                         breakRemainingSecs = 0L
                         breakCountdownSecs = 0L
                         lectureModeEnabled = false
+                        if (PyqTimerCoordinator.isPyqMode(timerMode)) {
+                            PyqTimerCoordinator.clearActiveState(this)
+                            PyqTimerCoordinator.ensureSessionInitialized(this, 0L)
+                        }
                     }
                 }
                 AppAnalytics.trackSessionStart(this, timerMode)

@@ -124,6 +124,7 @@ object TimerModeBottomSheet {
         val modeItems = listOf(
             Triple("COUNTDOWN", "Pomodoro", R.drawable.ic_clock),
             Triple("STOPWATCH", "Stopwatch", R.drawable.ic_target),
+            Triple(PyqTimerCoordinator.MODE_PYQ, "Question Practice", R.drawable.ic_target),
             Triple("LECTURE", "Class Schedule", R.drawable.ic_calendar)
         )
 
@@ -173,7 +174,7 @@ object TimerModeBottomSheet {
                     activity.focusCountdownSecs = workSecs
                     activity.focusRemainingSecs = workSecs
                 }
-            } else if (key == "STOPWATCH") {
+            } else if (key == "STOPWATCH" || key == PyqTimerCoordinator.MODE_PYQ) {
                 if (activity.currentTimerState == TimerState.IDLE) {
                     activity.focusRemainingSecs = 0L
                 }
@@ -252,6 +253,34 @@ object TimerModeBottomSheet {
         }
         buildModeRows()
         root.addView(modesContainer)
+
+        val browsePyqBankBtn = TextView(activity).apply {
+            text = "Browse JEE PYQ Bank (Chapter-wise) →"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(primary)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(activity.tintedColor(primary, if (isDark) 28 else 18))
+                setStroke(dp(1), activity.tintedColor(primary, 90))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                dialog.dismiss()
+                PyqPracticeBrowserHelper.show(activity)
+            }
+        }
+        root.addView(browsePyqBankBtn)
 
         // Presets Section Header
         presetsWrapper.addView(TextView(activity).apply {

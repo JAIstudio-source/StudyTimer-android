@@ -182,8 +182,10 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
             }
             TimerState.STUDYING -> {
                 val isOvertime = host.timerMode == "COUNTDOWN" && host.focusRemainingSecs < 0L
+                val isPyq = PyqTimerCoordinator.isPyqMode(host.timerMode)
                 val stateTitle = when {
                     host.timerMode == "LECTURE" -> "LECTURE IN PROGRESS"
+                    isPyq -> "Q${PyqTimerCoordinator.getCurrentQuestionNumber(host)} • PYQ"
                     isOvertime -> "OVERTIME"
                     else -> host.getString(R.string.learning_time)
                 }
@@ -217,7 +219,12 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
                 }
 
                 applySecondaryBreakButton()
-                host.mainBtn.setOnClickListener { onBreakClick() }
+                if (isPyq) {
+                    host.mainBtn.text = "Next Que"
+                    host.mainBtn.setOnClickListener { host.handleNextQuestion() }
+                } else {
+                    host.mainBtn.setOnClickListener { onBreakClick() }
+                }
                 applyFinishButton()
             }
             TimerState.LECTURE_ENDED -> {
@@ -311,8 +318,12 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
                 }
                 host.pauseBtn.setOnClickListener { host.handleStateToggle() }
 
-                applySecondaryBreakButton()
-                host.mainBtn.setOnClickListener { onBreakClick() }
+                if (PyqTimerCoordinator.isPyqMode(host.timerMode)) {
+                    host.mainBtn.visibility = View.GONE
+                } else {
+                    applySecondaryBreakButton()
+                    host.mainBtn.setOnClickListener { onBreakClick() }
+                }
                 applyFinishButton()
             }
         }

@@ -1,0 +1,712 @@
+package com.madeby.JAI
+
+import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.Window
+import android.view.WindowManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Interactive Chapter PYQ Practice session runner with per-question timer,
+ * KaTeX rendering, cached WebP diagrams, instant/test feedback, and PYQ History saving.
+ */
+object PyqPracticeSessionHelper {
+
+    fun show(
+        host: MainActivity,
+        subjectName: String,
+        chapterName: String,
+        questions: List<PyqBankQuestion>,
+        instantFeedback: Boolean
+    ) {
+        if (questions.isEmpty()) return
+
+        val dialog = Dialog(host, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+
+        val theme = host.themeCoordinator
+        val isDark = theme.isDarkMode()
+        val primary = theme.primaryColor
+        val textColor = theme.textColor
+        val subColor = if (isDark) 0xFF94A3B8.toInt() else 0xFF64748B.toInt()
+        val bgColor = if (isDark) 0xFF0B0D14.toInt() else 0xFFF8FAFC.toInt()
+        val cardBg = if (isDark) 0xFF151823.toInt() else 0xFFFFFFFF.toInt()
+        val strokeColor = if (isDark) 0xFF262A38.toInt() else 0xFFE2E8F0.toInt()
+
+        fun dp(v: Int): Int = host.dp(v)
+
+        var currentIndex = 0
+        var isPaused = false
+        var totalElapsedSecs = 0L
+        var currentQuestionSecs = 0L
+        val sessionStartedAtMs = System.currentTimeMillis()
+        val questionElapsedMap = mutableMapOf<Int, Long>()
+        val visitedQuestions = mutableSetOf(0)
+        val selectedAnswers = mutableMapOf<Int, Int?>()
+        val enteredNumericalAnswers = mutableMapOf<Int, String>()
+        val checkedQuestions = mutableSetOf<Int>()
+
+        val root = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(
+                dp(16) + sysBars.left,
+                dp(12) + sysBars.top,
+                dp(16) + sysBars.right,
+                dp(12) + sysBars.bottom
+            )
+            insets
+        }
+
+        // 1. Top Header Bar
+        val topBar = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+
+        val progressCol = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val qCounterTv = TextView(host).apply {
+            textSize = 14f
+            typeface = theme.getAppTypeface(isBold = true)
+            setTextColor(primary)
+        }
+        val chapterTv = TextView(host).apply {
+            text = "$subjectName • $chapterName"
+            textSize = 12f
+            setTextColor(subColor)
+            maxLines = 1
+        }
+        progressCol.addView(qCounterTv)
+        progressCol.addView(chapterTv)
+        topBar.addView(progressCol)
+
+        val timerCol = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            setPadding(dp(8), 0, dp(10), 0)
+        }
+        val qClockTv = TextView(host).apply {
+            text = "00:00"
+            textSize = 17f
+            typeface = theme.getAppTypeface(isBold = true)
+            fontFeatureSettings = "tnum"
+            setTextColor(textColor)
+        }
+        val totalClockTv = TextView(host).apply {
+            text = "Total 00:00"
+            textSize = 11f
+            fontFeatureSettings = "tnum"
+            setTextColor(subColor)
+        }
+        timerCol.addView(qClockTv)
+        timerCol.addView(totalClockTv)
+        topBar.addView(timerCol)
+
+        val finishTopBtn = TextView(host).apply {
+            text = "Finish"
+            textSize = 13f
+            typeface = theme.getAppTypeface(isBold = true)
+            setTextColor(0xFFEF4444.toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0x1AEF4444)
+                setStroke(dp(1), 0x44EF4444)
+            }
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+        }
+        topBar.addView(finishTopBtn)
+        root.addView(topBar)
+
+        // 2. Scrollable Question + Options + Solution Area
+        val scroll = ScrollView(host).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val bodyContainer = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(bodyContainer)
+        root.addView(scroll)
+
+        // 3. Bottom Action Bar
+        val bottomBar = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val prevBtn = Button(host).apply {
+            text = "Prev"
+            textSize = 14f
+            typeface = theme.getAppTypeface(isBold = true)
+            setTextColor(textColor)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(cardBg)
+                setStroke(dp(1), strokeColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        val pauseBtn = Button(host).apply {
+            text = "Pause"
+            textSize = 14f
+            typeface = theme.getAppTypeface(isBold = true)
+            setTextColor(textColor)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(cardBg)
+                setStroke(dp(1), strokeColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        val nextBtn = Button(host).apply {
+            text = "Next"
+            textSize = 14f
+            typeface = theme.getAppTypeface(isBold = true)
+            setTextColor(ThemeCoordinator.getContrastColor(primary))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(primary)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1.6f)
+        }
+        bottomBar.addView(prevBtn)
+        bottomBar.addView(pauseBtn)
+        bottomBar.addView(nextBtn)
+        root.addView(bottomBar)
+
+        // Live 1s timer handler
+        val handler = Handler(Looper.getMainLooper())
+        val tickRunnable = object : Runnable {
+            override fun run() {
+                if (!isPaused) {
+                    totalElapsedSecs++
+                    val nextQSecs = (questionElapsedMap[currentIndex] ?: 0L) + 1L
+                    questionElapsedMap[currentIndex] = nextQSecs
+                    qClockTv.text = PyqSessionStore.formatClock(nextQSecs)
+                    totalClockTv.text = "Total ${PyqSessionStore.formatClock(totalElapsedSecs)}"
+                }
+                handler.postDelayed(this, 1000L)
+            }
+        }
+        handler.postDelayed(tickRunnable, 1000L)
+        dialog.setOnDismissListener {
+            handler.removeCallbacks(tickRunnable)
+        }
+
+        fun appendRichBlock(container: LinearLayout, raw: String, relImages: List<String>, fontSize: Int = 15) {
+            val hasRich = raw.contains('$') || raw.contains('\\') || raw.contains("[IMAGE]") || relImages.isNotEmpty()
+            if (!hasRich) {
+                container.addView(TextView(host).apply {
+                    text = raw
+                    textSize = fontSize.toFloat()
+                    setTextColor(textColor)
+                    setLineSpacing(0f, 1.25f)
+                })
+                return
+            }
+            if (relImages.isEmpty()) {
+                container.addView(PyqKatexWebViewHelper.createView(host, raw, isDark, fontSize))
+                return
+            }
+            val holder = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            container.addView(holder)
+            host.lifecycleScope.launch {
+                val uris = PyqBankRepository.ensureDiagramFiles(host, relImages)
+                holder.removeAllViews()
+                holder.addView(PyqKatexWebViewHelper.createView(host, raw, isDark, fontSize, uris))
+            }
+        }
+
+        fun makeRichTextView(raw: String, fontSize: Int = 15): View {
+            val hasLatex = raw.contains('$') || raw.contains('\\') || raw.contains("[IMAGE]")
+            return if (hasLatex) {
+                PyqKatexWebViewHelper.createView(host, raw, isDark, fontSize)
+            } else {
+                TextView(host).apply {
+                    text = raw
+                    textSize = fontSize.toFloat()
+                    setTextColor(textColor)
+                    setLineSpacing(0f, 1.25f)
+                }
+            }
+        }
+
+        fun appendDiagrams(container: LinearLayout, relPaths: List<String>) {
+            val maxImgWidthPx = (host.resources.displayMetrics.widthPixels * 0.80f).toInt()
+            for (rel in relPaths) {
+                val imgView = ImageView(host).apply {
+                    adjustViewBounds = true
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(0xFFFFFFFF.toInt())
+                    }
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        topMargin = dp(8)
+                        bottomMargin = dp(6)
+                    }
+                    maxWidth = maxImgWidthPx
+                    maxHeight = dp(220)
+                }
+                container.addView(imgView)
+                host.lifecycleScope.launch {
+                    val bmp = PyqBankRepository.loadDiagramBitmap(host, rel)
+                    if (bmp != null) {
+                        // Avoid blowing up tiny inline equation images into huge white boxes
+                        val targetW = (bmp.width * host.resources.displayMetrics.density * 0.75f)
+                            .toInt()
+                            .coerceIn(dp(48), maxImgWidthPx)
+                        val aspect = bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat()
+                        val targetH = (targetW * aspect).toInt().coerceAtMost(dp(220))
+                        imgView.layoutParams = LinearLayout.LayoutParams(
+                            targetW + dp(16),
+                            targetH + dp(16)
+                        ).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL
+                            topMargin = dp(8)
+                            bottomMargin = dp(6)
+                        }
+                        imgView.setImageBitmap(bmp)
+                    }
+                }
+            }
+        }
+
+        fun finalizeAndExit() {
+            handler.removeCallbacks(tickRunnable)
+            val recordedLaps = visitedQuestions.sorted().mapNotNull { idx ->
+                val secs = questionElapsedMap[idx] ?: 0L
+                if (secs >= 1L || idx == 0 && totalElapsedSecs > 0L) {
+                    PyqQuestionLap(idx + 1, secs)
+                } else {
+                    null
+                }
+            }
+
+            if (totalElapsedSecs >= 60L) {
+                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val sp = host.getSharedPreferences("StudyTimerPrefs", android.content.Context.MODE_PRIVATE)
+                val curFocus = sp.getLong("${todayStr}_focus_total", 0L)
+                sp.edit().putLong("${todayStr}_focus_total", curFocus + totalElapsedSecs).apply()
+                TimelineLogger.record(host, TimerState.IDLE)
+                host.statsDirty = true
+                host.invalidateStatsCache()
+                CoroutineScope(Dispatchers.IO).launch {
+                    if (AuthManager.isLoggedIn(host)) {
+                        CloudSyncManager.syncDataToCloud(host)
+                    }
+                }
+            }
+
+            val savedRecord = if (recordedLaps.isNotEmpty()) {
+                val matchedSubject = SubjectTagManager.getAllSubjects(host)
+                    .firstOrNull { it.name.equals(subjectName, ignoreCase = true) }
+                val rec = PyqSessionStore.createSessionRecord(
+                    subjectId = matchedSubject?.id ?: "",
+                    subjectName = subjectName,
+                    subjectColorHex = matchedSubject?.colorHex ?: "#3B82F6",
+                    startedAtMs = sessionStartedAtMs,
+                    endedAtMs = System.currentTimeMillis(),
+                    totalDurationSecs = totalElapsedSecs,
+                    laps = recordedLaps,
+                    customTitle = "PYQ • $chapterName"
+                )
+                PyqSessionStore.saveSession(host, rec)
+                rec
+            } else {
+                null
+            }
+
+            dialog.dismiss()
+            if (savedRecord != null) {
+                PyqReportDialogHelper.show(host, savedRecord)
+            }
+        }
+
+        fun renderQuestion() {
+            bodyContainer.removeAllViews()
+            scroll.scrollTo(0, 0)
+
+            val q = questions[currentIndex]
+            visitedQuestions.add(currentIndex)
+            qCounterTv.text = "Question ${currentIndex + 1} of ${questions.size}"
+            prevBtn.isEnabled = currentIndex > 0
+            prevBtn.alpha = if (currentIndex > 0) 1f else 0.45f
+            nextBtn.text = if (currentIndex == questions.lastIndex) "Finish" else "Next"
+
+            // Prefetch current question's solution + next 3 questions' images in background
+            val prefetchEnd = (currentIndex + 4).coerceAtMost(questions.size)
+            val prefetchSlice = questions.subList(currentIndex, prefetchEnd)
+            host.lifecycleScope.launch(Dispatchers.IO) {
+                PyqBankRepository.prefetchQuestions(host, prefetchSlice)
+            }
+
+            // Question Card
+            val qCard = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(cardBg)
+                    setStroke(dp(1), strokeColor)
+                }
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(12)
+                }
+            }
+
+            val metaRow = LinearLayout(host).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(8))
+            }
+            val diffColor = when (q.difficulty.lowercase()) {
+                "easy" -> 0xFF10B981.toInt()
+                "hard" -> 0xFFEF4444.toInt()
+                else -> 0xFFF59E0B.toInt()
+            }
+            metaRow.addView(TextView(host).apply {
+                text = q.difficulty.uppercase()
+                textSize = 10.5f
+                typeface = theme.getAppTypeface(isBold = true)
+                setTextColor(diffColor)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(Color.argb(28, Color.red(diffColor), Color.green(diffColor), Color.blue(diffColor)))
+                }
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+            })
+            if (q.subtopic.isNotBlank()) {
+                metaRow.addView(TextView(host).apply {
+                    text = "  •  ${q.subtopic}"
+                    textSize = 12f
+                    setTextColor(subColor)
+                })
+            }
+            qCard.addView(metaRow)
+            appendRichBlock(qCard, q.q, q.qImgs, 15)
+            bodyContainer.addView(qCard)
+
+            val solutionContainer = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            fun isNumericalCorrect(enteredRaw: String?, expectedRaw: String?): Boolean {
+                val entered = enteredRaw?.trim().orEmpty()
+                val expected = expectedRaw?.trim().orEmpty()
+                if (entered.isEmpty() || expected.isEmpty()) return false
+                if (entered.equals(expected, ignoreCase = true)) return true
+                val eNum = entered.toDoubleOrNull()
+                val xNum = expected.toDoubleOrNull()
+                return eNum != null && xNum != null && kotlin.math.abs(eNum - xNum) <= 0.01
+            }
+
+            fun showSolutionCard() {
+                if (!instantFeedback || !checkedQuestions.contains(currentIndex)) return
+                if (solutionContainer.childCount > 0) return
+                val isNumerical = q.opts.isEmpty()
+                val isCorrect = if (isNumerical) {
+                    isNumericalCorrect(enteredNumericalAnswers[currentIndex], q.numAns)
+                } else {
+                    selectedAnswers[currentIndex] == q.ans
+                }
+                val accentColor = if (isCorrect) 0xFF10B981.toInt() else 0xFFEF4444.toInt()
+                val solBgColor = if (isCorrect) {
+                    if (isDark) 0xFF121C24.toInt() else 0xFFF0FDF4.toInt()
+                } else {
+                    if (isDark) 0xFF231419.toInt() else 0xFFFEF2F2.toInt()
+                }
+                val solCard = LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(solBgColor)
+                        setStroke(dp(1), Color.argb(72, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)))
+                    }
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(6)
+                        bottomMargin = dp(12)
+                    }
+                }
+                val ansLabel = when {
+                    q.ans != null -> {
+                        val optLetter = listOf("A", "B", "C", "D").getOrElse(q.ans - 1) { q.ans.toString() }
+                        if (isCorrect) "Correct! (Option $optLetter)" else "Incorrect — Correct Answer: Option $optLetter"
+                    }
+                    q.numAns != null -> {
+                        val yours = enteredNumericalAnswers[currentIndex]?.trim().orEmpty()
+                        if (isCorrect) "Correct! (${q.numAns})" else "Incorrect (You entered: $yours) — Correct Answer: ${q.numAns}"
+                    }
+                    else -> "Solution"
+                }
+                solCard.addView(TextView(host).apply {
+                    text = ansLabel
+                    textSize = 13f
+                    typeface = theme.getAppTypeface(isBold = true)
+                    setTextColor(accentColor)
+                    setPadding(0, 0, 0, dp(6))
+                })
+                if (q.sol.isNotBlank() || q.solImgs.isNotEmpty()) {
+                    appendRichBlock(solCard, q.sol, q.solImgs, 14)
+                }
+                solutionContainer.addView(solCard)
+                FontStyleManager.applyRecursively(solutionContainer)
+            }
+
+            if (q.opts.isNotEmpty()) {
+                val labels = listOf("A", "B", "C", "D")
+                val optionViews = mutableListOf<Triple<Int, LinearLayout, TextView>>()
+
+                fun refreshOptionStyles() {
+                    val isCheckedNow = checkedQuestions.contains(currentIndex)
+                    val chosenNow = selectedAnswers[currentIndex]
+                    for ((optNum, card, badgeTv) in optionViews) {
+                        val isSelected = chosenNow == optNum
+                        val isCorrectOpt = q.ans == optNum
+                        val optBgColor = when {
+                            instantFeedback && isCheckedNow && isCorrectOpt -> 0x2210B981
+                            instantFeedback && isCheckedNow && isSelected && !isCorrectOpt -> 0x22EF4444
+                            isSelected -> host.tintedColor(primary, if (isDark) 40 else 25)
+                            else -> cardBg
+                        }
+                        val optStrokeColor = when {
+                            instantFeedback && isCheckedNow && isCorrectOpt -> 0xFF10B981.toInt()
+                            instantFeedback && isCheckedNow && isSelected && !isCorrectOpt -> 0xFFEF4444.toInt()
+                            isSelected -> primary
+                            else -> strokeColor
+                        }
+                        card.background = GradientDrawable().apply {
+                            cornerRadius = dp(14).toFloat()
+                            setColor(optBgColor)
+                            setStroke(
+                                dp(if (isSelected || (instantFeedback && isCheckedNow && isCorrectOpt)) 2 else 1),
+                                optStrokeColor
+                            )
+                        }
+                        badgeTv.setTextColor(if (isSelected) primary else textColor)
+                    }
+                }
+
+                for (i in q.opts.indices) {
+                    val optNum = i + 1
+                    val optCard = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            bottomMargin = dp(8)
+                        }
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            if (instantFeedback && checkedQuestions.contains(currentIndex)) return@setOnClickListener
+                            selectedAnswers[currentIndex] = optNum
+                            if (instantFeedback) checkedQuestions.add(currentIndex)
+                            try { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
+                            refreshOptionStyles()
+                            showSolutionCard()
+                        }
+                    }
+
+                    val badgeTv = TextView(host).apply {
+                        text = labels.getOrElse(i) { "$optNum" }
+                        textSize = 13f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        gravity = Gravity.CENTER
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (isDark) 0xFF232736.toInt() else 0xFFF1F5F9.toInt())
+                        }
+                        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                            marginEnd = dp(10)
+                        }
+                    }
+                    optCard.addView(badgeTv)
+
+                    val optTextHolder = LinearLayout(host).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    optTextHolder.addView(makeRichTextView(q.opts[i], 14))
+                    optCard.addView(optTextHolder)
+                    optionViews.add(Triple(optNum, optCard, badgeTv))
+                    bodyContainer.addView(optCard)
+                }
+                refreshOptionStyles()
+            } else {
+                // Numerical input card
+                val numCard = LinearLayout(host).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(cardBg)
+                        setStroke(dp(1), strokeColor)
+                    }
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = dp(10)
+                    }
+                }
+                val numInput = EditText(host).apply {
+                    hint = "Enter numerical answer"
+                    setText(enteredNumericalAnswers[currentIndex] ?: "")
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                        android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                        android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+                    setHintTextColor(subColor)
+                    setTextColor(textColor)
+                    isEnabled = !(instantFeedback && checkedQuestions.contains(currentIndex))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val checkBtn = Button(host).apply {
+                    text = if (instantFeedback && checkedQuestions.contains(currentIndex)) "Checked" else "Check"
+                    textSize = 13f
+                    isEnabled = !(instantFeedback && checkedQuestions.contains(currentIndex))
+                    setTextColor(ThemeCoordinator.getContrastColor(primary))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(primary)
+                    }
+                    setOnClickListener {
+                        val entered = numInput.text?.toString()?.trim().orEmpty()
+                        if (entered.isEmpty()) {
+                            AppToast.show(host, "Enter a numerical answer first")
+                            return@setOnClickListener
+                        }
+                        enteredNumericalAnswers[currentIndex] = entered
+                        checkedQuestions.add(currentIndex)
+                        numInput.isEnabled = false
+                        isEnabled = false
+                        text = "Checked"
+                        showSolutionCard()
+                    }
+                }
+                numCard.addView(numInput)
+                numCard.addView(checkBtn)
+                bodyContainer.addView(numCard)
+            }
+
+            bodyContainer.addView(solutionContainer)
+            showSolutionCard()
+
+            FontStyleManager.applyRecursively(root)
+        }
+
+        prevBtn.setOnClickListener {
+            if (currentIndex <= 0) return@setOnClickListener
+            try { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (_: Exception) {}
+            currentIndex--
+            qClockTv.text = PyqSessionStore.formatClock(questionElapsedMap[currentIndex] ?: 0L)
+            renderQuestion()
+        }
+
+        pauseBtn.setOnClickListener {
+            isPaused = !isPaused
+            pauseBtn.text = if (isPaused) "Resume" else "Pause"
+        }
+
+        nextBtn.setOnClickListener {
+            try { it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (_: Exception) {}
+            if (currentIndex < questions.lastIndex) {
+                currentIndex++
+                qClockTv.text = PyqSessionStore.formatClock(questionElapsedMap[currentIndex] ?: 0L)
+                renderQuestion()
+            } else {
+                finalizeAndExit()
+            }
+        }
+
+        finishTopBtn.setOnClickListener {
+            AlertDialog.Builder(host)
+                .setTitle("Finish PYQ Practice?")
+                .setMessage("Save your progress and open the session report?")
+                .setPositiveButton("Finish") { _, _ -> finalizeAndExit() }
+                .setNegativeButton("Continue", null)
+                .show()
+        }
+
+        renderQuestion()
+        dialog.setContentView(root)
+        dialog.window?.let { win ->
+            WindowCompat.setDecorFitsSystemWindows(win, false)
+            win.setBackgroundDrawable(ColorDrawable(bgColor))
+            win.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            win.statusBarColor = bgColor
+            win.navigationBarColor = bgColor
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                win.attributes = win.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+        dialog.show()
+    }
+}

@@ -107,6 +107,7 @@ class FocusPanelBuilder(private val host: MainActivity) {
 
             val modeLabel = when (timerModeSetting) {
                 "STOPWATCH" -> "Stopwatch"
+                PyqTimerCoordinator.MODE_PYQ -> "Question Practice"
                 "SUBJECT" -> "Subject Wise"
                 "COUNTDOWN" -> {
                     val pStudy = sharedPrefs.safeLong("study_interval_minutes", 25L).toInt()

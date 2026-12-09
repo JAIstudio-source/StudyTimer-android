@@ -22,6 +22,7 @@ StudyTimer-debug.apk
 /tools/testing_tool/.venv/
 /tools/testing_tool/**/__pycache__/
 /comparision/
+/pyq_pipeline/
 *.xml_dump
 current_dump.xml
 .vscode/
