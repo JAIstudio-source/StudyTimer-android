@@ -15,9 +15,21 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
+
+data class PyqReviewResult(
+    val questions: List<PyqBankQuestion>,
+    val selectedAnswers: Map<Int, Int?>,
+    val enteredNumericalAnswers: Map<Int, String>,
+    val questionElapsedMap: Map<Int, Long>,
+    val instantFeedback: Boolean,
+    val examId: String = PyqBankRepository.DEFAULT_EXAM_ID
+)
 
 /**
  * Displays a detailed per-question time & pace report for any PYQ practice session
@@ -29,9 +41,11 @@ object PyqReportDialogHelper {
         activity: MainActivity,
         initialRecord: PyqSessionRecord,
         showAllSessionsButton: Boolean = true,
+        reviewResult: PyqReviewResult? = null,
         onSessionMutated: () -> Unit = {}
     ) {
         var current = initialRecord
+        var showAnswerReview = reviewResult != null
         val dialog = Dialog(activity)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
@@ -86,7 +100,11 @@ object PyqReportDialogHelper {
             }
 
             val badge = TextView(activity).apply {
-                text = "PYQ REPORT"
+                text = when {
+                    reviewResult == null -> "PYQ REPORT"
+                    reviewResult.instantFeedback -> "PRACTICE RESULT"
+                    else -> "TEST RESULT"
+                }
                 textSize = 11f
                 letterSpacing = 0.14f
                 typeface = theme.getAppTypeface(isBold = true)
@@ -225,45 +243,282 @@ object PyqReportDialogHelper {
             }
 
             val row1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            row1.addView(makeMetricCard("Questions", "${current.questionCount}"))
-            row1.addView(makeMetricCard("Total Time", PyqSessionStore.formatCompact(current.totalDurationSecs)))
-            contentHolder.addView(row1)
-
-            val row2 = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, dp(12))
-            }
-            row2.addView(makeMetricCard("Avg / Question", PyqSessionStore.formatClock(avg)))
             val fastSlowText = if (fastest != null && slowest != null) {
                 "${PyqSessionStore.formatClock(fastest.durationSecs)} / ${PyqSessionStore.formatClock(slowest.durationSecs)}"
             } else {
                 "--"
             }
-            row2.addView(makeMetricCard("Fastest / Slowest", fastSlowText))
-            contentHolder.addView(row2)
 
-            // 5. Question Breakdown Header
-            contentHolder.addView(TextView(activity).apply {
-                text = "QUESTION BREAKDOWN"
-                textSize = 11f
-                letterSpacing = 0.12f
-                typeface = theme.getAppTypeface(isBold = true)
-                setTextColor(subColor)
-                setPadding(dp(4), dp(2), 0, dp(8))
-            })
+            if (reviewResult != null) {
+                var correctCount = 0
+                var incorrectCount = 0
+                var unattemptedCount = 0
+                for (idx in reviewResult.questions.indices) {
+                    val q = reviewResult.questions[idx]
+                    val isNumerical = q.opts.isEmpty()
+                    val attempted = if (isNumerical) {
+                        !reviewResult.enteredNumericalAnswers[idx]?.trim().isNullOrEmpty()
+                    } else {
+                        reviewResult.selectedAnswers[idx] != null
+                    }
+                    if (!attempted) {
+                        unattemptedCount++
+                    } else {
+                        val isCorrect = if (isNumerical) {
+                            PyqPracticeSessionHelper.isNumericalCorrect(
+                                reviewResult.enteredNumericalAnswers[idx],
+                                q.numAns
+                            )
+                        } else {
+                            q.ans != null && reviewResult.selectedAnswers[idx] == q.ans
+                        }
+                        if (isCorrect) correctCount++ else incorrectCount++
+                    }
+                }
+                val totalQ = reviewResult.questions.size
+                val attemptedCount = correctCount + incorrectCount
+                val accuracyPct = if (attemptedCount > 0) {
+                    ((correctCount * 100.0) / attemptedCount).roundToInt()
+                } else 0
+
+                row1.addView(makeMetricCard("Score", "$correctCount / $totalQ"))
+                row1.addView(makeMetricCard("Accuracy", "$accuracyPct%"))
+                contentHolder.addView(row1)
+
+                val row2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                row2.addView(makeMetricCard("Correct / Wrong / Skip", "$correctCount  •  $incorrectCount  •  $unattemptedCount"))
+                row2.addView(makeMetricCard("Total Time", PyqSessionStore.formatCompact(current.totalDurationSecs)))
+                contentHolder.addView(row2)
+
+                val row3 = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, 0, dp(10))
+                }
+                row3.addView(makeMetricCard("Avg / Question", PyqSessionStore.formatClock(avg)))
+                row3.addView(makeMetricCard("Fastest / Slowest", fastSlowText))
+                contentHolder.addView(row3)
+
+                // Tab switcher: Answer Review | Time & Pace
+                val tabRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(4), 0, dp(4), dp(8))
+                }
+                fun makeTabPill(label: String, active: Boolean, onClick: () -> Unit): TextView {
+                    return TextView(activity).apply {
+                        text = label
+                        textSize = 12f
+                        gravity = Gravity.CENTER
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(if (active) ThemeCoordinator.getContrastColor(primary) else subColor)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(if (active) primary else cardBg)
+                            if (!active) setStroke(dp(1), cardStroke)
+                        }
+                        setPadding(dp(12), dp(7), dp(12), dp(7))
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            marginEnd = dp(6)
+                        }
+                        setOnClickListener { onClick() }
+                    }
+                }
+                tabRow.addView(makeTabPill("Answer Review", showAnswerReview) {
+                    if (!showAnswerReview) {
+                        showAnswerReview = true
+                        renderContent()
+                    }
+                })
+                tabRow.addView(makeTabPill("Time & Pace", !showAnswerReview) {
+                    if (showAnswerReview) {
+                        showAnswerReview = false
+                        renderContent()
+                    }
+                })
+                contentHolder.addView(tabRow)
+            } else {
+                row1.addView(makeMetricCard("Questions", "${current.questionCount}"))
+                row1.addView(makeMetricCard("Total Time", PyqSessionStore.formatCompact(current.totalDurationSecs)))
+                contentHolder.addView(row1)
+
+                val row2 = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, 0, dp(12))
+                }
+                row2.addView(makeMetricCard("Avg / Question", PyqSessionStore.formatClock(avg)))
+                row2.addView(makeMetricCard("Fastest / Slowest", fastSlowText))
+                contentHolder.addView(row2)
+
+                // 5. Question Breakdown Header
+                contentHolder.addView(TextView(activity).apply {
+                    text = "QUESTION BREAKDOWN"
+                    textSize = 11f
+                    letterSpacing = 0.12f
+                    typeface = theme.getAppTypeface(isBold = true)
+                    setTextColor(subColor)
+                    setPadding(dp(4), dp(2), 0, dp(8))
+                })
+            }
 
             // 6. Scrollable Numbered List
             val scrollView = ScrollView(activity).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(240)
+                    dp(if (reviewResult != null) 270 else 240)
                 )
             }
             val listContainer = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
             }
 
-            for (lap in current.laps) {
+            if (reviewResult != null && showAnswerReview) {
+                val optLabels = listOf("A", "B", "C", "D")
+                for (idx in reviewResult.questions.indices) {
+                    val q = reviewResult.questions[idx]
+                    val isNumerical = q.opts.isEmpty()
+                    val userStr: String
+                    val correctStr: String
+                    val attempted: Boolean
+                    val isCorrect: Boolean
+                    if (isNumerical) {
+                        val entered = reviewResult.enteredNumericalAnswers[idx]?.trim().orEmpty()
+                        attempted = entered.isNotEmpty()
+                        isCorrect = attempted && PyqPracticeSessionHelper.isNumericalCorrect(entered, q.numAns)
+                        userStr = if (attempted) entered else "Not attempted"
+                        correctStr = q.numAns ?: "--"
+                    } else {
+                        val chosen = reviewResult.selectedAnswers[idx]
+                        attempted = chosen != null
+                        isCorrect = attempted && q.ans != null && chosen == q.ans
+                        userStr = if (chosen != null) "Option ${optLabels.getOrElse(chosen - 1) { chosen.toString() }}" else "Not attempted"
+                        correctStr = if (q.ans != null) "Option ${optLabels.getOrElse(q.ans - 1) { q.ans.toString() }}" else "--"
+                    }
+
+                    val statusColor = when {
+                        !attempted -> subColor
+                        isCorrect -> 0xFF10B981.toInt()
+                        else -> 0xFFEF4444.toInt()
+                    }
+                    val statusLabel = when {
+                        !attempted -> "SKIPPED"
+                        isCorrect -> "CORRECT"
+                        else -> "INCORRECT"
+                    }
+
+                    val qCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(12).toFloat()
+                            setColor(cardBg)
+                            setStroke(dp(1), cardStroke)
+                        }
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            bottomMargin = dp(8)
+                        }
+                    }
+
+                    val topLine = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    topLine.addView(TextView(activity).apply {
+                        text = "Q${idx + 1}"
+                        textSize = 13.5f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(textColor)
+                        layoutParams = LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT)
+                    })
+                    topLine.addView(TextView(activity).apply {
+                        text = statusLabel
+                        textSize = 10.5f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(statusColor)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(6).toFloat()
+                            setColor(Color.argb(26, Color.red(statusColor), Color.green(statusColor), Color.blue(statusColor)))
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                    })
+                    topLine.addView(View(activity).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                    topLine.addView(TextView(activity).apply {
+                        text = PyqSessionStore.formatClock(reviewResult.questionElapsedMap[idx] ?: 0L)
+                        textSize = 12f
+                        fontFeatureSettings = "tnum"
+                        setTextColor(subColor)
+                    })
+                    qCard.addView(topLine)
+
+                    val previewText = q.q.replace("[IMAGE]", "[Diagram]").replace("\n", " ").trim()
+                    if (previewText.isNotEmpty()) {
+                        qCard.addView(TextView(activity).apply {
+                            text = previewText
+                            textSize = 12.5f
+                            setTextColor(textColor)
+                            maxLines = 2
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            setPadding(0, dp(5), 0, dp(4))
+                        })
+                    }
+
+                    qCard.addView(TextView(activity).apply {
+                        text = "Your Answer: $userStr   •   Correct: $correctStr"
+                        textSize = 12f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(if (!attempted) subColor else statusColor)
+                        setPadding(0, dp(2), 0, dp(2))
+                    })
+
+                    if (q.sol.isNotBlank() || q.solImgs.isNotEmpty()) {
+                        val solHolder = LinearLayout(activity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            visibility = View.GONE
+                            setPadding(0, dp(6), 0, 0)
+                        }
+                        var solLoaded = false
+                        val toggleBtn = TextView(activity).apply {
+                            text = "View Solution ▾"
+                            textSize = 12f
+                            typeface = theme.getAppTypeface(isBold = true)
+                            setTextColor(primary)
+                            setPadding(0, dp(4), 0, dp(2))
+                            setOnClickListener {
+                                val showing = solHolder.visibility == View.VISIBLE
+                                if (showing) {
+                                    solHolder.visibility = View.GONE
+                                    text = "View Solution ▾"
+                                } else {
+                                    solHolder.visibility = View.VISIBLE
+                                    text = "Hide Solution ▴"
+                                    if (!solLoaded) {
+                                        solLoaded = true
+                                        if (q.solImgs.isEmpty()) {
+                                            solHolder.addView(PyqKatexWebViewHelper.createView(activity, q.sol, isDark, 13))
+                                        } else {
+                                            activity.lifecycleScope.launch {
+                                                val uris = PyqBankRepository.ensureDiagramFiles(activity, q.solImgs, reviewResult.examId)
+                                                if (solHolder.parent != null) {
+                                                    solHolder.removeAllViews()
+                                                    solHolder.addView(PyqKatexWebViewHelper.createView(activity, q.sol, isDark, 13, uris))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        qCard.addView(toggleBtn)
+                        qCard.addView(solHolder)
+                    }
+
+                    listContainer.addView(qCard)
+                }
+            } else {
+                for (lap in current.laps) {
                 val delta = lap.durationSecs - avg
                 val barColor = when {
                     avg > 0L && lap.durationSecs <= (avg * 0.85).toLong() -> 0xFF10B981.toInt()
@@ -357,6 +612,7 @@ object PyqReportDialogHelper {
                 lapRow.addView(barBg)
 
                 listContainer.addView(lapRow)
+                }
             }
             scrollView.addView(listContainer)
             contentHolder.addView(scrollView)

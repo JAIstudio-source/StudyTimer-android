@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 
 /**
  * Lightweight offline KaTeX WebView renderer using bundled assets in `assets/katex/`.
@@ -32,12 +33,27 @@ object PyqKatexWebViewHelper {
             )
             settings.javaScriptEnabled = true
             settings.allowFileAccess = true
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.loadsImagesAutomatically = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    view?.requestLayout()
+                    view?.postInvalidate()
+                    view?.postDelayed({
+                        if (view.isAttachedToWindow) {
+                            view.requestLayout()
+                            view.invalidate()
+                        }
+                    }, 120L)
+                }
+            }
         }
 
         val textColor = if (isDark) "#F1F5F9" else "#0F172A"
-        var htmlBody = escapeHtml(rawText).replace("\n", "<br/>")
+        val mutedBorder = if (isDark) "rgba(148,163,184,0.22)" else "rgba(15,23,42,0.14)"
+        val headerBg = if (isDark) "rgba(148,163,184,0.10)" else "rgba(15,23,42,0.05)"
+        val codeBg = if (isDark) "rgba(148,163,184,0.16)" else "rgba(15,23,42,0.08)"
+        var htmlBody = formatMarkdownPreservingMath(rawText)
 
         var imgIdx = 0
         while (htmlBody.contains("[IMAGE]")) {
@@ -46,7 +62,7 @@ object PyqKatexWebViewHelper {
             val replacement = if (uri != null) {
                 "<img src=\"${escapeAttr(uri)}\" class=\"inline-eq\"/>"
             } else {
-                ""
+                "<span style=\"opacity:0.65;font-style:italic\">[Diagram]</span>"
             }
             htmlBody = htmlBody.replaceFirst("[IMAGE]", replacement)
         }
@@ -115,6 +131,48 @@ object PyqKatexWebViewHelper {
                   padding: 4px 0;
                   margin: 6px 0;
                 }
+                h3.md-h {
+                  font-size: 1.05em;
+                  font-weight: 700;
+                  margin: 12px 0 6px 0;
+                }
+                h4.md-h {
+                  font-size: 0.98em;
+                  font-weight: 700;
+                  margin: 10px 0 4px 0;
+                }
+                ul.md-list, ol.md-list {
+                  margin: 4px 0 8px 0;
+                  padding-left: 18px;
+                }
+                ul.md-list li, ol.md-list li {
+                  margin: 3px 0;
+                }
+                .md-table-wrap {
+                  overflow-x: auto;
+                  margin: 8px 0;
+                }
+                table.md-table {
+                  width: 100%;
+                  border-collapse: collapse;
+                  font-size: 0.92em;
+                }
+                table.md-table th, table.md-table td {
+                  border: 1px solid $mutedBorder;
+                  padding: 6px 8px;
+                  text-align: left;
+                  vertical-align: top;
+                }
+                table.md-table th {
+                  background: $headerBg;
+                  font-weight: 700;
+                }
+                code.md-code {
+                  background: $codeBg;
+                  padding: 1px 4px;
+                  border-radius: 4px;
+                  font-size: 0.92em;
+                }
               </style>
             </head>
             <body>
@@ -165,6 +223,140 @@ object PyqKatexWebViewHelper {
             null
         )
         return webView
+    }
+
+    private fun formatMarkdownPreservingMath(rawText: String): String {
+        val mathBlocks = ArrayList<String>()
+        val mathRegex = Regex("""\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?!\s)([^$\n]*?)(?<!\s)\$""")
+        val masked = mathRegex.replace(rawText) { match ->
+            val idx = mathBlocks.size
+            mathBlocks.add(escapeHtml(match.value))
+            "@@MATH_${idx}@@"
+        }
+
+        val escaped = escapeHtml(masked)
+        val lines = escaped.replace("\r\n", "\n").split('\n')
+        val out = StringBuilder()
+        var i = 0
+
+        fun inlineMd(s: String): String {
+            var res = s
+            res = res.replace(Regex("""`([^`\n]+)`""")) { "<code class=\"md-code\">${it.groupValues[1]}</code>" }
+            res = res.replace(Regex("""\*\*([^*\n]+)\*\*""")) { "<strong>${it.groupValues[1]}</strong>" }
+            res = res.replace(Regex("""(?<!\*)\*([^*\n]+)\*(?!\*)""")) { "<em>${it.groupValues[1]}</em>" }
+            return res
+        }
+
+        fun isTableRow(line: String): Boolean {
+            val t = line.trim()
+            return t.startsWith("|") && t.endsWith("|") && t.count { it == '|' } >= 2
+        }
+
+        fun isSeparatorRow(line: String): Boolean {
+            val t = line.trim().removePrefix("|").removeSuffix("|")
+            val cells = t.split("|")
+            return cells.isNotEmpty() && cells.all { it.trim().matches(Regex("""^:?-{2,}:?$""")) }
+        }
+
+        fun splitCells(line: String): List<String> =
+            line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+
+        while (i < lines.size) {
+            val line = lines[i]
+            val trimmed = line.trim()
+
+            // Markdown table block
+            if (isTableRow(trimmed)) {
+                val rows = ArrayList<List<String>>()
+                var hasHeader = false
+                while (i < lines.size && isTableRow(lines[i].trim())) {
+                    val cur = lines[i].trim()
+                    if (rows.size == 1 && isSeparatorRow(cur)) {
+                        hasHeader = true
+                    } else if (!isSeparatorRow(cur)) {
+                        rows.add(splitCells(cur))
+                    }
+                    i++
+                }
+                out.append("<div class=\"md-table-wrap\"><table class=\"md-table\">")
+                rows.forEachIndexed { rIdx, cells ->
+                    if (rIdx == 0 && hasHeader) {
+                        out.append("<thead><tr>")
+                        cells.forEach { out.append("<th>").append(inlineMd(it)).append("</th>") }
+                        out.append("</tr></thead><tbody>")
+                    } else {
+                        if (rIdx == 0) out.append("<tbody>")
+                        out.append("<tr>")
+                        cells.forEach { out.append("<td>").append(inlineMd(it)).append("</td>") }
+                        out.append("</tr>")
+                    }
+                }
+                if (rows.isNotEmpty()) out.append("</tbody>")
+                out.append("</table></div>")
+                continue
+            }
+
+            // Headings
+            when {
+                trimmed.startsWith("### ") -> {
+                    out.append("<h4 class=\"md-h\">").append(inlineMd(trimmed.removePrefix("### "))).append("</h4>")
+                    i++
+                    continue
+                }
+                trimmed.startsWith("## ") || trimmed.startsWith("# ") -> {
+                    val content = if (trimmed.startsWith("## ")) trimmed.removePrefix("## ") else trimmed.removePrefix("# ")
+                    out.append("<h3 class=\"md-h\">").append(inlineMd(content)).append("</h3>")
+                    i++
+                    continue
+                }
+            }
+
+            // Unordered list
+            if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+                out.append("<ul class=\"md-list\">")
+                while (i < lines.size) {
+                    val lt = lines[i].trim()
+                    if (lt.startsWith("- ") || lt.startsWith("* ")) {
+                        out.append("<li>").append(inlineMd(lt.substring(2))).append("</li>")
+                        i++
+                    } else break
+                }
+                out.append("</ul>")
+                continue
+            }
+
+            // Ordered list
+            if (trimmed.matches(Regex("""^\d+\.\s+.*"""))) {
+                out.append("<ol class=\"md-list\">")
+                while (i < lines.size) {
+                    val lt = lines[i].trim()
+                    val m = Regex("""^\d+\.\s+(.*)""").matchEntire(lt)
+                    if (m != null) {
+                        out.append("<li>").append(inlineMd(m.groupValues[1])).append("</li>")
+                        i++
+                    } else break
+                }
+                out.append("</ol>")
+                continue
+            }
+
+            // Plain line
+            if (trimmed.isEmpty()) {
+                if (out.isNotEmpty() && !out.endsWith("<br/>") && !out.endsWith("</h3>") && !out.endsWith("</h4>") && !out.endsWith("</div>") && !out.endsWith("</ul>") && !out.endsWith("</ol>")) {
+                    out.append("<br/>")
+                }
+            } else {
+                out.append(inlineMd(line))
+                if (i + 1 < lines.size) out.append("<br/>")
+            }
+            i++
+        }
+
+        var result = out.toString()
+        for (idx in mathBlocks.indices) {
+            result = result.replace("@@MATH_${idx}@@", mathBlocks[idx])
+        }
+        return result
     }
 
     private fun escapeAttr(text: String): String =

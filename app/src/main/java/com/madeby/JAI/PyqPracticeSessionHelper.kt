@@ -11,12 +11,15 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import android.text.Editable
+import android.text.TextWatcher
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
@@ -37,12 +40,23 @@ import java.util.Locale
  */
 object PyqPracticeSessionHelper {
 
+    internal fun isNumericalCorrect(enteredRaw: String?, expectedRaw: String?): Boolean {
+        val entered = enteredRaw?.trim().orEmpty()
+        val expected = expectedRaw?.trim().orEmpty()
+        if (entered.isEmpty() || expected.isEmpty()) return false
+        if (entered.equals(expected, ignoreCase = true)) return true
+        val eNum = entered.toDoubleOrNull()
+        val xNum = expected.toDoubleOrNull()
+        return eNum != null && xNum != null && kotlin.math.abs(eNum - xNum) <= 0.01
+    }
+
     fun show(
         host: MainActivity,
         subjectName: String,
         chapterName: String,
         questions: List<PyqBankQuestion>,
-        instantFeedback: Boolean
+        instantFeedback: Boolean,
+        examId: String = PyqBankRepository.DEFAULT_EXAM_ID
     ) {
         if (questions.isEmpty()) return
 
@@ -63,7 +77,7 @@ object PyqPracticeSessionHelper {
         var currentIndex = 0
         var isPaused = false
         var totalElapsedSecs = 0L
-        var currentQuestionSecs = 0L
+        var renderGeneration = 0
         val sessionStartedAtMs = System.currentTimeMillis()
         val questionElapsedMap = mutableMapOf<Int, Long>()
         val visitedQuestions = mutableSetOf(0)
@@ -233,7 +247,11 @@ object PyqPracticeSessionHelper {
         }
 
         fun appendRichBlock(container: LinearLayout, raw: String, relImages: List<String>, fontSize: Int = 15) {
-            val hasRich = raw.contains('$') || raw.contains('\\') || raw.contains("[IMAGE]") || relImages.isNotEmpty()
+            val hasRich = raw.contains('$') || raw.contains('\\') || raw.contains("[IMAGE]") ||
+                raw.contains("**") || raw.contains("##") || raw.contains("`") ||
+                raw.startsWith("|") || raw.contains("\n|") ||
+                raw.startsWith("- ") || raw.contains("\n- ") ||
+                relImages.isNotEmpty()
             if (!hasRich) {
                 container.addView(TextView(host).apply {
                     text = raw
@@ -255,24 +273,12 @@ object PyqPracticeSessionHelper {
                 )
             }
             container.addView(holder)
+            val expectedGen = renderGeneration
             host.lifecycleScope.launch {
-                val uris = PyqBankRepository.ensureDiagramFiles(host, relImages)
+                val uris = PyqBankRepository.ensureDiagramFiles(host, relImages, examId)
+                if (expectedGen != renderGeneration || holder.parent == null) return@launch
                 holder.removeAllViews()
                 holder.addView(PyqKatexWebViewHelper.createView(host, raw, isDark, fontSize, uris))
-            }
-        }
-
-        fun makeRichTextView(raw: String, fontSize: Int = 15): View {
-            val hasLatex = raw.contains('$') || raw.contains('\\') || raw.contains("[IMAGE]")
-            return if (hasLatex) {
-                PyqKatexWebViewHelper.createView(host, raw, isDark, fontSize)
-            } else {
-                TextView(host).apply {
-                    text = raw
-                    textSize = fontSize.toFloat()
-                    setTextColor(textColor)
-                    setLineSpacing(0f, 1.25f)
-                }
             }
         }
 
@@ -300,7 +306,7 @@ object PyqPracticeSessionHelper {
                 }
                 container.addView(imgView)
                 host.lifecycleScope.launch {
-                    val bmp = PyqBankRepository.loadDiagramBitmap(host, rel)
+                    val bmp = PyqBankRepository.loadDiagramBitmap(host, rel, examId)
                     if (bmp != null) {
                         // Avoid blowing up tiny inline equation images into huge white boxes
                         val targetW = (bmp.width * host.resources.displayMetrics.density * 0.75f)
@@ -348,9 +354,9 @@ object PyqPracticeSessionHelper {
                 }
             }
 
+            val matchedSubject = SubjectTagManager.getAllSubjects(host)
+                .firstOrNull { it.name.equals(subjectName, ignoreCase = true) }
             val savedRecord = if (recordedLaps.isNotEmpty()) {
-                val matchedSubject = SubjectTagManager.getAllSubjects(host)
-                    .firstOrNull { it.name.equals(subjectName, ignoreCase = true) }
                 val rec = PyqSessionStore.createSessionRecord(
                     subjectId = matchedSubject?.id ?: "",
                     subjectName = subjectName,
@@ -364,16 +370,37 @@ object PyqPracticeSessionHelper {
                 PyqSessionStore.saveSession(host, rec)
                 rec
             } else {
-                null
+                PyqSessionStore.createSessionRecord(
+                    subjectId = matchedSubject?.id ?: "",
+                    subjectName = subjectName,
+                    subjectColorHex = matchedSubject?.colorHex ?: "#3B82F6",
+                    startedAtMs = sessionStartedAtMs,
+                    endedAtMs = System.currentTimeMillis(),
+                    totalDurationSecs = totalElapsedSecs,
+                    laps = listOf(PyqQuestionLap(1, questionElapsedMap[0] ?: 0L)),
+                    customTitle = "PYQ • $chapterName"
+                )
             }
 
+            val reviewResult = PyqReviewResult(
+                questions = questions,
+                selectedAnswers = selectedAnswers.toMap(),
+                enteredNumericalAnswers = enteredNumericalAnswers.toMap(),
+                questionElapsedMap = questionElapsedMap.toMap(),
+                instantFeedback = instantFeedback,
+                examId = examId
+            )
+
             dialog.dismiss()
-            if (savedRecord != null) {
-                PyqReportDialogHelper.show(host, savedRecord)
-            }
+            PyqReportDialogHelper.show(
+                activity = host,
+                initialRecord = savedRecord,
+                reviewResult = reviewResult
+            )
         }
 
         fun renderQuestion() {
+            renderGeneration++
             bodyContainer.removeAllViews()
             scroll.scrollTo(0, 0)
 
@@ -388,7 +415,7 @@ object PyqPracticeSessionHelper {
             val prefetchEnd = (currentIndex + 4).coerceAtMost(questions.size)
             val prefetchSlice = questions.subList(currentIndex, prefetchEnd)
             host.lifecycleScope.launch(Dispatchers.IO) {
-                PyqBankRepository.prefetchQuestions(host, prefetchSlice)
+                PyqBankRepository.prefetchQuestions(host, prefetchSlice, examId)
             }
 
             // Question Card
@@ -448,24 +475,15 @@ object PyqPracticeSessionHelper {
                 )
             }
 
-            fun isNumericalCorrect(enteredRaw: String?, expectedRaw: String?): Boolean {
-                val entered = enteredRaw?.trim().orEmpty()
-                val expected = expectedRaw?.trim().orEmpty()
-                if (entered.isEmpty() || expected.isEmpty()) return false
-                if (entered.equals(expected, ignoreCase = true)) return true
-                val eNum = entered.toDoubleOrNull()
-                val xNum = expected.toDoubleOrNull()
-                return eNum != null && xNum != null && kotlin.math.abs(eNum - xNum) <= 0.01
-            }
-
             fun showSolutionCard() {
                 if (!instantFeedback || !checkedQuestions.contains(currentIndex)) return
                 if (solutionContainer.childCount > 0) return
-                val isNumerical = q.opts.isEmpty()
-                val isCorrect = if (isNumerical) {
-                    isNumericalCorrect(enteredNumericalAnswers[currentIndex], q.numAns)
-                } else {
-                    selectedAnswers[currentIndex] == q.ans
+                val isDescriptive = q.type.equals("descriptive", ignoreCase = true)
+                val isNumerical = !isDescriptive && q.opts.isEmpty()
+                val isCorrect = when {
+                    isDescriptive -> selectedAnswers[currentIndex] == 1
+                    isNumerical -> isNumericalCorrect(enteredNumericalAnswers[currentIndex], q.numAns)
+                    else -> selectedAnswers[currentIndex] == q.ans
                 }
                 val accentColor = if (isCorrect) 0xFF10B981.toInt() else 0xFFEF4444.toInt()
                 val solBgColor = if (isCorrect) {
@@ -490,6 +508,7 @@ object PyqPracticeSessionHelper {
                     }
                 }
                 val ansLabel = when {
+                    isDescriptive -> "Model Answer"
                     q.ans != null -> {
                         val optLetter = listOf("A", "B", "C", "D").getOrElse(q.ans - 1) { q.ans.toString() }
                         if (isCorrect) "Correct! (Option $optLetter)" else "Incorrect — Correct Answer: Option $optLetter"
@@ -550,7 +569,9 @@ object PyqPracticeSessionHelper {
 
                 for (i in q.opts.indices) {
                     val optNum = i + 1
-                    val optCard = LinearLayout(host).apply {
+                    val optCard = object : LinearLayout(host) {
+                        override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
+                    }.apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -591,12 +612,82 @@ object PyqPracticeSessionHelper {
                         orientation = LinearLayout.VERTICAL
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     }
-                    optTextHolder.addView(makeRichTextView(q.opts[i], 14))
+                    val relOptImgs = q.optImgs.getOrElse(i) { emptyList() }
+                    appendRichBlock(optTextHolder, q.opts[i], relOptImgs, 14)
                     optCard.addView(optTextHolder)
                     optionViews.add(Triple(optNum, optCard, badgeTv))
                     bodyContainer.addView(optCard)
                 }
                 refreshOptionStyles()
+            } else if (q.type.equals("descriptive", ignoreCase = true)) {
+                val qIdxForDesc = currentIndex
+                val descRow = LinearLayout(host).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = dp(10)
+                    }
+                }
+                val showAnsBtn = Button(host).apply {
+                    text = if (checkedQuestions.contains(qIdxForDesc)) "Model Answer Shown" else "Show Model Answer"
+                    textSize = 13f
+                    isAllCaps = false
+                    isEnabled = !checkedQuestions.contains(qIdxForDesc)
+                    setTextColor(ThemeCoordinator.getContrastColor(primary))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(primary)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        checkedQuestions.add(qIdxForDesc)
+                        isEnabled = false
+                        text = "Model Answer Shown"
+                        showSolutionCard()
+                    }
+                }
+                val gotItBtn = Button(host).apply {
+                    text = "Got it ✓"
+                    textSize = 12.5f
+                    isAllCaps = false
+                    setTextColor(0xFF10B981.toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (isDark) 0x2210B981 else 0x1410B981)
+                        setStroke(dp(1), 0x5510B981)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        selectedAnswers[qIdxForDesc] = 1
+                        checkedQuestions.add(qIdxForDesc)
+                        showSolutionCard()
+                        AppToast.show(host, "Marked as Got it")
+                    }
+                }
+                val reviewBtn = Button(host).apply {
+                    text = "Review ✗"
+                    textSize = 12.5f
+                    isAllCaps = false
+                    setTextColor(0xFFEF4444.toInt())
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (isDark) 0x22EF4444 else 0x14EF4444)
+                        setStroke(dp(1), 0x55EF4444)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
+                    setOnClickListener {
+                        selectedAnswers[qIdxForDesc] = 0
+                        checkedQuestions.add(qIdxForDesc)
+                        showSolutionCard()
+                        AppToast.show(host, "Marked for Review")
+                    }
+                }
+                descRow.addView(showAnsBtn)
+                descRow.addView(gotItBtn)
+                descRow.addView(reviewBtn)
+                bodyContainer.addView(descRow)
             } else {
                 // Numerical input card
                 val numCard = LinearLayout(host).apply {
@@ -615,42 +706,57 @@ object PyqPracticeSessionHelper {
                         bottomMargin = dp(10)
                     }
                 }
+                val qIdxForInput = currentIndex
                 val numInput = EditText(host).apply {
                     hint = "Enter numerical answer"
-                    setText(enteredNumericalAnswers[currentIndex] ?: "")
+                    setText(enteredNumericalAnswers[qIdxForInput] ?: "")
                     inputType = android.text.InputType.TYPE_CLASS_NUMBER or
                         android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
                         android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
                     setHintTextColor(subColor)
                     setTextColor(textColor)
-                    isEnabled = !(instantFeedback && checkedQuestions.contains(currentIndex))
+                    isEnabled = !(instantFeedback && checkedQuestions.contains(qIdxForInput))
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                val checkBtn = Button(host).apply {
-                    text = if (instantFeedback && checkedQuestions.contains(currentIndex)) "Checked" else "Check"
-                    textSize = 13f
-                    isEnabled = !(instantFeedback && checkedQuestions.contains(currentIndex))
-                    setTextColor(ThemeCoordinator.getContrastColor(primary))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(10).toFloat()
-                        setColor(primary)
-                    }
-                    setOnClickListener {
-                        val entered = numInput.text?.toString()?.trim().orEmpty()
-                        if (entered.isEmpty()) {
-                            AppToast.show(host, "Enter a numerical answer first")
-                            return@setOnClickListener
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            val txt = s?.toString()?.trim().orEmpty()
+                            if (txt.isEmpty()) {
+                                enteredNumericalAnswers.remove(qIdxForInput)
+                            } else {
+                                enteredNumericalAnswers[qIdxForInput] = txt
+                            }
                         }
-                        enteredNumericalAnswers[currentIndex] = entered
-                        checkedQuestions.add(currentIndex)
-                        numInput.isEnabled = false
-                        isEnabled = false
-                        text = "Checked"
-                        showSolutionCard()
-                    }
+                    })
                 }
                 numCard.addView(numInput)
-                numCard.addView(checkBtn)
+                if (instantFeedback) {
+                    val checkBtn = Button(host).apply {
+                        text = if (checkedQuestions.contains(qIdxForInput)) "Checked" else "Check"
+                        textSize = 13f
+                        isEnabled = !checkedQuestions.contains(qIdxForInput)
+                        setTextColor(ThemeCoordinator.getContrastColor(primary))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(primary)
+                        }
+                        setOnClickListener {
+                            val entered = numInput.text?.toString()?.trim().orEmpty()
+                            if (entered.isEmpty()) {
+                                AppToast.show(host, "Enter a numerical answer first")
+                                return@setOnClickListener
+                            }
+                            enteredNumericalAnswers[qIdxForInput] = entered
+                            checkedQuestions.add(qIdxForInput)
+                            numInput.isEnabled = false
+                            isEnabled = false
+                            text = "Checked"
+                            showSolutionCard()
+                        }
+                    }
+                    numCard.addView(checkBtn)
+                }
                 bodyContainer.addView(numCard)
             }
 

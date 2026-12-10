@@ -18,44 +18,53 @@ import java.net.URL
  * (`pyq-bank` public bucket) to keep server load minimal and enable offline practice.
  */
 object PyqBankRepository {
-    private const val BUCKET_BASE_PATH = "storage/v1/object/public/pyq-bank/jee_main"
-    private const val CACHE_DIR_NAME = "pyq_cache/jee_main"
+    const val DEFAULT_EXAM_ID = "jee_main"
+    private const val BUCKET_ROOT_PATH = "storage/v1/object/public/pyq-bank"
+    private const val CACHE_ROOT_NAME = "pyq_cache"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 15_000
 
-    private fun baseUrl(): String {
+    private fun baseUrl(examId: String): String {
         val supa = BuildConfig.SUPABASE_URL.trimEnd('/')
-        return "$supa/$BUCKET_BASE_PATH"
+        return "$supa/$BUCKET_ROOT_PATH/$examId"
     }
 
-    private fun cacheRoot(context: Context): File =
-        File(context.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
+    private fun cacheRoot(context: Context, examId: String): File =
+        File(context.filesDir, "$CACHE_ROOT_NAME/$examId").apply { mkdirs() }
 
-    fun isChapterCached(context: Context, chapterFile: String): Boolean {
-        val f = File(cacheRoot(context), chapterFile)
+    fun isChapterCached(
+        context: Context,
+        chapterFile: String,
+        examId: String = DEFAULT_EXAM_ID
+    ): Boolean {
+        val f = File(cacheRoot(context, examId), chapterFile)
         return f.exists() && f.length() > 10L
     }
 
-    suspend fun fetchIndex(context: Context, forceRefresh: Boolean = false): Result<PyqBankIndex> =
+    suspend fun fetchIndex(
+        context: Context,
+        forceRefresh: Boolean = false,
+        examId: String = DEFAULT_EXAM_ID
+    ): Result<PyqBankIndex> =
         withContext(Dispatchers.IO) {
             try {
-                val cached = File(cacheRoot(context), "index.json")
+                val cached = File(cacheRoot(context, examId), "index.json")
                 if (!forceRefresh && cached.exists() && cached.length() > 10L) {
                     return@withContext Result.success(parseIndex(cached.readText()))
                 }
                 val oldVersion = if (cached.exists()) {
                     try { parseIndex(cached.readText()).version } catch (_: Exception) { 0 }
                 } else 0
-                val raw = downloadText("${baseUrl()}/index.json")
+                val raw = downloadText("${baseUrl(examId)}/index.json")
                 val parsed = parseIndex(raw)
                 if (oldVersion > 0 && parsed.version > oldVersion) {
-                    cacheRoot(context).deleteRecursively()
+                    cacheRoot(context, examId).deleteRecursively()
                 }
                 cached.parentFile?.mkdirs()
                 cached.writeText(raw)
                 Result.success(parsed)
             } catch (e: Exception) {
-                val cached = File(cacheRoot(context), "index.json")
+                val cached = File(cacheRoot(context, examId), "index.json")
                 if (cached.exists() && cached.length() > 10L) {
                     try {
                         return@withContext Result.success(parseIndex(cached.readText()))
@@ -69,20 +78,21 @@ object PyqBankRepository {
     suspend fun fetchChapterQuestions(
         context: Context,
         chapterFile: String,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        examId: String = DEFAULT_EXAM_ID
     ): Result<List<PyqBankQuestion>> = withContext(Dispatchers.IO) {
         try {
-            val cached = File(cacheRoot(context), chapterFile)
+            val cached = File(cacheRoot(context, examId), chapterFile)
             if (!forceRefresh && cached.exists() && cached.length() > 10L) {
                 return@withContext Result.success(parseChapterQuestions(cached.readText()))
             }
-            val raw = downloadText("${baseUrl()}/$chapterFile")
+            val raw = downloadText("${baseUrl(examId)}/$chapterFile")
             val parsed = parseChapterQuestions(raw)
             cached.parentFile?.mkdirs()
             cached.writeText(raw)
             Result.success(parsed)
         } catch (e: Exception) {
-            val cached = File(cacheRoot(context), chapterFile)
+            val cached = File(cacheRoot(context, examId), chapterFile)
             if (cached.exists() && cached.length() > 10L) {
                 try {
                     return@withContext Result.success(parseChapterQuestions(cached.readText()))
@@ -93,16 +103,20 @@ object PyqBankRepository {
         }
     }
 
-    suspend fun ensureDiagramFiles(context: Context, relativeImagePaths: List<String>): List<String> =
+    suspend fun ensureDiagramFiles(
+        context: Context,
+        relativeImagePaths: List<String>,
+        examId: String = DEFAULT_EXAM_ID
+    ): List<String> =
         withContext(Dispatchers.IO) {
             if (relativeImagePaths.isEmpty()) return@withContext emptyList()
             coroutineScope {
                 relativeImagePaths.map { rel ->
                     async {
                         try {
-                            val cached = File(cacheRoot(context), "images/$rel")
+                            val cached = File(cacheRoot(context, examId), "images/$rel")
                             if (!cached.exists() || cached.length() == 0L) {
-                                val bytes = downloadBytes("${baseUrl()}/images/$rel")
+                                val bytes = downloadBytes("${baseUrl(examId)}/images/$rel")
                                 cached.parentFile?.mkdirs()
                                 cached.writeBytes(bytes)
                             }
@@ -115,23 +129,31 @@ object PyqBankRepository {
             }
         }
 
-    suspend fun prefetchQuestions(context: Context, questions: List<PyqBankQuestion>) {
+    suspend fun prefetchQuestions(
+        context: Context,
+        questions: List<PyqBankQuestion>,
+        examId: String = DEFAULT_EXAM_ID
+    ) {
         val allPaths = questions
-            .flatMap { it.qImgs + it.solImgs }
+            .flatMap { it.qImgs + it.solImgs + it.optImgs.flatten() }
             .distinct()
         if (allPaths.isNotEmpty()) {
-            ensureDiagramFiles(context, allPaths)
+            ensureDiagramFiles(context, allPaths, examId)
         }
     }
 
-    suspend fun loadDiagramBitmap(context: Context, relativeImagePath: String): Bitmap? =
+    suspend fun loadDiagramBitmap(
+        context: Context,
+        relativeImagePath: String,
+        examId: String = DEFAULT_EXAM_ID
+    ): Bitmap? =
         withContext(Dispatchers.IO) {
             try {
-                val cached = File(cacheRoot(context), "images/$relativeImagePath")
+                val cached = File(cacheRoot(context, examId), "images/$relativeImagePath")
                 if (cached.exists() && cached.length() > 0L) {
                     BitmapFactory.decodeFile(cached.absolutePath)?.let { return@withContext it }
                 }
-                val bytes = downloadBytes("${baseUrl()}/images/$relativeImagePath")
+                val bytes = downloadBytes("${baseUrl(examId)}/images/$relativeImagePath")
                 cached.parentFile?.mkdirs()
                 cached.writeBytes(bytes)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -220,6 +242,23 @@ object PyqBankRepository {
             qObj.optJSONArray("opts")?.let { a ->
                 for (k in 0 until a.length()) opts.add(a.optString(k))
             }
+            val optImgs = mutableListOf<List<String>>()
+            qObj.optJSONArray("opt_imgs")?.let { a ->
+                for (k in 0 until a.length()) {
+                    val subArr = a.optJSONArray(k)
+                    if (subArr != null) {
+                        val list = mutableListOf<String>()
+                        for (m in 0 until subArr.length()) {
+                            val s = subArr.optString(m)
+                            if (s.isNotBlank()) list.add(s)
+                        }
+                        optImgs.add(list)
+                    } else {
+                        val s = a.optString(k)
+                        optImgs.add(if (s.isNotBlank()) listOf(s) else emptyList())
+                    }
+                }
+            }
             val solImgs = mutableListOf<String>()
             qObj.optJSONArray("sol_imgs")?.let { a ->
                 for (k in 0 until a.length()) solImgs.add(a.optString(k))
@@ -236,6 +275,7 @@ object PyqBankRepository {
                     q = qObj.optString("q", ""),
                     qImgs = qImgs.filter { it.isNotBlank() },
                     opts = opts,
+                    optImgs = optImgs,
                     ans = ansVal,
                     numAns = numVal?.takeIf { it.isNotBlank() },
                     sol = qObj.optString("sol", ""),

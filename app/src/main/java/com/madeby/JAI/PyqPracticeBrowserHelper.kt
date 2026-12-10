@@ -12,6 +12,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -20,11 +21,11 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 /**
- * Chapter-wise & difficulty-filtered PYQ browser backed by PyqBankRepository.
+ * Multi-exam, chapter-wise & difficulty-filtered PYQ browser backed by PyqBankRepository.
  */
 object PyqPracticeBrowserHelper {
 
-    fun show(host: MainActivity) {
+    fun show(host: MainActivity, initialExam: PyqExam = PyqExam.JEE_MAIN) {
         val dialog = Dialog(host)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
@@ -35,6 +36,7 @@ object PyqPracticeBrowserHelper {
         val subColor = if (isDark) 0xFF94A3B8.toInt() else 0xFF64748B.toInt()
         val sheetBg = if (isDark) 0xFF0F111A.toInt() else 0xFFFFFFFF.toInt()
         val cardBg = if (isDark) 0xFF171A24.toInt() else 0xFFF8FAFC.toInt()
+        val elevatedBg = if (isDark) 0xFF1E2230.toInt() else 0xFFF1F5F9.toInt()
         val strokeColor = if (isDark) 0xFF262A38.toInt() else 0xFFE2E8F0.toInt()
 
         fun dp(v: Int): Int = host.dp(v)
@@ -53,63 +55,114 @@ object PyqPracticeBrowserHelper {
         val headerRow = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(12))
         }
         val titleCol = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        titleCol.addView(TextView(host).apply {
-            text = "JEE MAIN PYQ BANK"
+        val examBadgeTv = TextView(host).apply {
+            text = initialExam.badge + " PYQ BANK"
             textSize = 11f
             letterSpacing = 0.14f
             typeface = theme.getAppTypeface(isBold = true)
             setTextColor(primary)
-        })
-        titleCol.addView(TextView(host).apply {
+        }
+        titleCol.addView(examBadgeTv)
+        val headerTitleTv = TextView(host).apply {
             text = "Practice by Chapter & Difficulty"
             textSize = 17f
             typeface = theme.getAppTypeface(isBold = true)
             setTextColor(textColor)
-        })
+        }
+        titleCol.addView(headerTitleTv)
+        val headerSubTv = TextView(host).apply {
+            text = initialExam.subtitle
+            textSize = 11.5f
+            setTextColor(subColor)
+            setPadding(0, dp(2), 0, 0)
+        }
+        titleCol.addView(headerSubTv)
         headerRow.addView(titleCol)
 
-        val refreshBtn = TextView(host).apply {
-            text = "↻"
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(primary)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+        fun makeIconBtn(symbol: String, tint: Int, onClick: () -> Unit): TextView {
+            return TextView(host).apply {
+                text = symbol
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(tint)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(elevatedBg)
+                    setStroke(dp(1), strokeColor)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                    marginStart = dp(8)
+                }
+                setOnClickListener { onClick() }
+            }
         }
-        headerRow.addView(refreshBtn)
 
-        headerRow.addView(TextView(host).apply {
-            text = "✕"
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(subColor)
-            setPadding(dp(8), dp(4), dp(4), dp(4))
-            setOnClickListener { dialog.dismiss() }
-        })
+        var selectedExam = initialExam
+        var currentIndex: PyqBankIndex? = null
+        var selectedSubjectId = ""
+        var searchQuery = ""
+
+        lateinit var loadIndex: (Boolean) -> Unit
+
+        val refreshBtn = makeIconBtn("↻", primary) { loadIndex(true) }
+        headerRow.addView(refreshBtn)
+        headerRow.addView(makeIconBtn("✕", subColor) { dialog.dismiss() })
         root.addView(headerRow)
 
+        // Exam Category Selector (Segmented Pill Bar)
+        val examBar = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(elevatedBg)
+                setStroke(dp(1), strokeColor)
+            }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12)
+            }
+        }
+        root.addView(examBar)
+
+        // Subject Category Tabs (Horizontal Scroll for 3-4+ subjects)
+        val subjectScroll = HorizontalScrollView(host).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
         val subjectTabsRow = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, dp(10))
         }
-        root.addView(subjectTabsRow)
+        subjectScroll.addView(subjectTabsRow)
+        root.addView(subjectScroll)
 
+        // Search Box
         val searchBox = EditText(host).apply {
             hint = "Search chapters..."
             setHintTextColor(subColor)
             setTextColor(textColor)
-            textSize = 14f
+            textSize = 13.5f
+            isSingleLine = true
             background = GradientDrawable().apply {
                 cornerRadius = dp(12).toFloat()
                 setColor(cardBg)
                 setStroke(dp(1), strokeColor)
             }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -122,8 +175,8 @@ object PyqPracticeBrowserHelper {
         val loadingBar = ProgressBar(host).apply {
             layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(24)
-                bottomMargin = dp(24)
+                topMargin = dp(28)
+                bottomMargin = dp(28)
             }
         }
         root.addView(loadingBar)
@@ -132,45 +185,96 @@ object PyqPracticeBrowserHelper {
             visibility = View.GONE
             textSize = 13f
             setTextColor(0xFFEF4444.toInt())
-            setPadding(dp(8), dp(12), dp(8), dp(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (isDark) 0x22EF4444 else 0x14EF4444)
+                setStroke(dp(1), 0x44EF4444)
+            }
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
         }
         root.addView(errorTv)
 
         val scroll = ScrollView(host).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                (host.resources.displayMetrics.heightPixels * 0.56f).toInt()
+                (host.resources.displayMetrics.heightPixels * 0.50f).toInt()
             )
         }
         val listHolder = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(listHolder)
         root.addView(scroll)
 
-        var currentIndex: PyqBankIndex? = null
-        var selectedSubjectId = "physics"
-        var searchQuery = ""
+        fun renderExamTabs() {
+            examBar.removeAllViews()
+            for (exam in PyqExam.values()) {
+                val active = exam == selectedExam
+                examBar.addView(TextView(host).apply {
+                    text = exam.title
+                    textSize = 12.5f
+                    typeface = theme.getAppTypeface(isBold = active)
+                    gravity = Gravity.CENTER
+                    setTextColor(if (active) ThemeCoordinator.getContrastColor(primary) else subColor)
+                    background = if (active) {
+                        GradientDrawable().apply {
+                            cornerRadius = dp(10).toFloat()
+                            setColor(primary)
+                        }
+                    } else null
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        if (selectedExam != exam) {
+                            selectedExam = exam
+                            selectedSubjectId = ""
+                            searchQuery = ""
+                            searchBox.setText("")
+                            examBadgeTv.text = "${exam.badge} PYQ BANK"
+                            headerSubTv.text = exam.subtitle
+                            renderExamTabs()
+                            loadIndex(false)
+                        }
+                    }
+                })
+            }
+        }
 
         fun renderChapters() {
             val idx = currentIndex ?: return
             subjectTabsRow.removeAllViews()
             listHolder.removeAllViews()
 
+            headerSubTv.text = "${selectedExam.subtitle}  •  ${idx.totalQuestions} Qs"
+
+            if (idx.subjects.isNotEmpty() && idx.subjects.none { it.id == selectedSubjectId }) {
+                selectedSubjectId = idx.subjects.first().id
+            }
+
             for (subj in idx.subjects) {
                 val active = subj.id == selectedSubjectId
                 val pill = TextView(host).apply {
                     text = "${subj.name} (${subj.total})"
-                    textSize = 12f
+                    textSize = 12.5f
                     typeface = theme.getAppTypeface(isBold = true)
                     gravity = Gravity.CENTER
                     setTextColor(if (active) ThemeCoordinator.getContrastColor(primary) else textColor)
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
+                        cornerRadius = dp(20).toFloat()
                         setColor(if (active) primary else cardBg)
                         if (!active) setStroke(dp(1), strokeColor)
                     }
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        setMargins(dp(3), 0, dp(3), 0)
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = dp(8)
                     }
                     setOnClickListener {
                         selectedSubjectId = subj.id
@@ -194,22 +298,24 @@ object PyqPracticeBrowserHelper {
                 listHolder.addView(TextView(host).apply {
                     text = "No chapters match \"$searchQuery\""
                     textSize = 13.5f
+                    gravity = Gravity.CENTER
                     setTextColor(subColor)
-                    setPadding(dp(8), dp(18), dp(8), dp(18))
+                    setPadding(dp(8), dp(24), dp(8), dp(24))
                 })
                 return
             }
 
             for (ch in filtered) {
-                val cached = PyqBankRepository.isChapterCached(host, ch.file)
+                val cached = PyqBankRepository.isChapterCached(host, ch.file, selectedExam.id)
                 val row = LinearLayout(host).apply {
-                    orientation = LinearLayout.VERTICAL
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
                         cornerRadius = dp(14).toFloat()
                         setColor(cardBg)
                         setStroke(dp(1), strokeColor)
                     }
-                    setPadding(dp(14), dp(11), dp(14), dp(11))
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -219,10 +325,15 @@ object PyqPracticeBrowserHelper {
                     isClickable = true
                     isFocusable = true
                     setOnClickListener {
-                        showChapterSetupDialog(host, subject.name, ch) {
+                        showChapterSetupDialog(host, selectedExam, subject.name, ch) {
                             dialog.dismiss()
                         }
                     }
+                }
+
+                val leftCol = LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 }
 
                 val topLine = LinearLayout(host).apply {
@@ -239,13 +350,23 @@ object PyqPracticeBrowserHelper {
                 if (cached) {
                     topLine.addView(TextView(host).apply {
                         text = "Offline ✓"
-                        textSize = 11f
+                        textSize = 10.5f
                         typeface = theme.getAppTypeface(isBold = true)
                         setTextColor(0xFF10B981.toInt())
-                        setPadding(dp(6), 0, 0, 0)
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(8).toFloat()
+                            setColor(if (isDark) 0x2210B981 else 0x1410B981)
+                        }
+                        setPadding(dp(7), dp(2), dp(7), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            marginStart = dp(6)
+                        }
                     })
                 }
-                row.addView(topLine)
+                leftCol.addView(topLine)
 
                 val metaLine = TextView(host).apply {
                     text = "${ch.total} Qs  •  Easy ${ch.easy}  •  Med ${ch.medium}  •  Hard ${ch.hard}"
@@ -253,32 +374,42 @@ object PyqPracticeBrowserHelper {
                     setTextColor(subColor)
                     setPadding(0, dp(4), 0, 0)
                 }
-                row.addView(metaLine)
+                leftCol.addView(metaLine)
+                row.addView(leftCol)
+
+                row.addView(TextView(host).apply {
+                    text = "›"
+                    textSize = 20f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(subColor)
+                    setPadding(dp(10), 0, 0, 0)
+                })
 
                 listHolder.addView(row)
             }
             FontStyleManager.applyRecursively(root)
         }
 
-        fun loadIndex(forceRefresh: Boolean) {
+        loadIndex = { forceRefresh ->
             loadingBar.visibility = View.VISIBLE
             errorTv.visibility = View.GONE
             scroll.visibility = View.GONE
+            subjectTabsRow.removeAllViews()
+            val targetExam = selectedExam
             host.lifecycleScope.launch {
-                val res = PyqBankRepository.fetchIndex(host, forceRefresh = forceRefresh)
+                val res = PyqBankRepository.fetchIndex(host, forceRefresh = forceRefresh, examId = targetExam.id)
+                if (selectedExam != targetExam) return@launch
                 loadingBar.visibility = View.GONE
                 res.onSuccess { idx ->
                     currentIndex = idx
                     scroll.visibility = View.VISIBLE
                     renderChapters()
                 }.onFailure { err ->
-                    errorTv.text = "Could not load PYQ bank (${err.message ?: "network error"}). Make sure pyq-bank/jee_main/index.json is uploaded to Supabase Storage."
+                    errorTv.text = "Could not load ${targetExam.title} PYQ bank (${err.message ?: "network error"}).\nMake sure pyq-bank/${targetExam.id}/index.json is uploaded to Supabase Storage."
                     errorTv.visibility = View.VISIBLE
                 }
             }
         }
-
-        refreshBtn.setOnClickListener { loadIndex(forceRefresh = true) }
 
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -289,6 +420,8 @@ object PyqPracticeBrowserHelper {
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        renderExamTabs()
+        FontStyleManager.applyRecursively(root)
         dialog.setContentView(root)
         dialog.window?.let { win ->
             win.setBackgroundDrawableResource(android.R.color.transparent)
@@ -296,11 +429,12 @@ object PyqPracticeBrowserHelper {
             win.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
         }
         dialog.show()
-        loadIndex(forceRefresh = false)
+        loadIndex(false)
     }
 
     private fun showChapterSetupDialog(
         host: MainActivity,
+        exam: PyqExam,
         subjectName: String,
         chapter: PyqBankChapter,
         onStarted: () -> Unit
@@ -329,7 +463,7 @@ object PyqPracticeBrowserHelper {
         }
 
         root.addView(TextView(host).apply {
-            text = subjectName.uppercase()
+            text = "${exam.badge}  •  ${subjectName.uppercase()}"
             textSize = 11f
             letterSpacing = 0.14f
             typeface = theme.getAppTypeface(isBold = true)
@@ -344,6 +478,7 @@ object PyqPracticeBrowserHelper {
         })
 
         var selectedDiff = "all"
+        var selectedType = "all"
         var selectedCount = 10
         var instantFeedback = true
 
@@ -358,7 +493,7 @@ object PyqPracticeBrowserHelper {
                 textSize = 12f
                 typeface = theme.getAppTypeface(isBold = true)
                 setTextColor(subColor)
-                setPadding(0, dp(6), 0, dp(6))
+                setPadding(0, dp(8), 0, dp(6))
             })
             val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
             fun redraw() {
@@ -377,7 +512,7 @@ object PyqPracticeBrowserHelper {
                             setColor(if (active) primary else cardBg)
                             if (!active) setStroke(dp(1), strokeColor)
                         }
-                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        setPadding(dp(8), dp(9), dp(8), dp(9))
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                             setMargins(dp(3), 0, dp(3), 0)
                         }
@@ -398,6 +533,13 @@ object PyqPracticeBrowserHelper {
         if (chapter.hard > 0) diffOptions.add("hard" to "Hard (${chapter.hard})")
 
         makeChipRow("Difficulty", diffOptions, { selectedDiff }) { selectedDiff = it }
+        if (exam == PyqExam.CA_FOUNDATION) {
+            makeChipRow(
+                "Question Type",
+                listOf("all" to "All", "mcq" to "MCQ", "descriptive" to "Descriptive"),
+                { selectedType }
+            ) { selectedType = it }
+        }
         makeChipRow(
             "Questions",
             listOf("10" to "10 Qs", "20" to "20 Qs", "9999" to "All"),
@@ -412,6 +554,7 @@ object PyqPracticeBrowserHelper {
         val startBtn = Button(host).apply {
             text = "Start PYQ Practice"
             textSize = 14.5f
+            isAllCaps = false
             typeface = theme.getAppTypeface(isBold = true)
             setTextColor(ThemeCoordinator.getContrastColor(primary))
             background = GradientDrawable().apply {
@@ -428,10 +571,17 @@ object PyqPracticeBrowserHelper {
                 isEnabled = false
                 text = "Loading Chapter..."
                 host.lifecycleScope.launch {
-                    val res = PyqBankRepository.fetchChapterQuestions(host, chapter.file)
+                    val res = PyqBankRepository.fetchChapterQuestions(host, chapter.file, examId = exam.id)
                     res.onSuccess { allQs ->
                         val filtered = allQs
                             .filter { selectedDiff == "all" || it.difficulty.equals(selectedDiff, ignoreCase = true) }
+                            .filter {
+                                when (selectedType) {
+                                    "mcq" -> it.type.equals("single_correct", ignoreCase = true) || it.opts.isNotEmpty()
+                                    "descriptive" -> it.type.equals("descriptive", ignoreCase = true)
+                                    else -> true
+                                }
+                            }
                             .shuffled()
                             .take(selectedCount)
                         if (filtered.isEmpty()) {
@@ -447,7 +597,8 @@ object PyqPracticeBrowserHelper {
                             subjectName = subjectName,
                             chapterName = chapter.name,
                             questions = filtered,
-                            instantFeedback = instantFeedback
+                            instantFeedback = instantFeedback,
+                            examId = exam.id
                         )
                     }.onFailure { err ->
                         isEnabled = true
