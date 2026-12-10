@@ -5,11 +5,15 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.InputFilter
+import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -133,21 +137,33 @@ object TimerModeBottomSheet {
             setPadding(0, 0, 0, dp(8))
         }
 
-        // Presets Container: Keep always present in the layout hierarchy but elegantly dimmed/disabled
-        // when Pomodoro is not active. This completely prevents the bottom sheet from jumping up and down!
+        // Presets Container: Keep always present in the layout hierarchy.
+        // Shows Pomodoro presets for COUNTDOWN (dimmed for Stopwatch/Lecture) and
+        // Target Pace presets for Question Practice (PYQ_PRACTICE).
         val presetsWrapper = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(4), 0, dp(14))
         }
+        val pomoPresetsPanel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val pyqPacePanel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
 
         fun updatePresetsVisibility() {
+            val isPyq = PyqTimerCoordinator.isPyqMode(currentMode)
             val isPomo = (currentMode == "COUNTDOWN")
+            pomoPresetsPanel.visibility = if (isPyq) View.GONE else View.VISIBLE
+            pyqPacePanel.visibility = if (isPyq) View.VISIBLE else View.GONE
+
             presetsWrapper.animate()
-                .alpha(if (isPomo) 1f else 0.35f)
+                .alpha(if (isPomo || isPyq) 1f else 0.35f)
                 .setDuration(180L)
                 .start()
-            for (i in 0 until presetsWrapper.childCount) {
-                val child = presetsWrapper.getChildAt(i)
+            for (i in 0 until pomoPresetsPanel.childCount) {
+                val child = pomoPresetsPanel.getChildAt(i)
                 child.isEnabled = isPomo
                 if (child is LinearLayout) {
                     for (j in 0 until child.childCount) {
@@ -255,7 +271,7 @@ object TimerModeBottomSheet {
         root.addView(modesContainer)
 
         val browsePyqBankBtn = TextView(activity).apply {
-            text = "Browse JEE PYQ Bank (Chapter-wise) →"
+            text = "Explore PYQ & Test (Chapter-wise) →"
             textSize = 13f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(primary)
@@ -283,7 +299,7 @@ object TimerModeBottomSheet {
         root.addView(browsePyqBankBtn)
 
         // Presets Section Header
-        presetsWrapper.addView(TextView(activity).apply {
+        pomoPresetsPanel.addView(TextView(activity).apply {
             text = "Interval Presets"
             textSize = 13.5f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -361,7 +377,146 @@ object TimerModeBottomSheet {
             }
         }
         buildPresetButtons()
-        presetsWrapper.addView(presetsRow)
+        pomoPresetsPanel.addView(presetsRow)
+        presetsWrapper.addView(pomoPresetsPanel)
+
+        // PYQ Target Pace Section (simple presets, no exam binding)
+        pyqPacePanel.addView(TextView(activity).apply {
+            text = "Target Pace / Question"
+            textSize = 13.5f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(textColor)
+            setPadding(0, dp(4), 0, dp(8))
+        })
+
+        val paceRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val customPaceRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        val customPaceInput = EditText(activity).apply {
+            hint = "Seconds (e.g. 75)"
+            setHintTextColor(if (isDark) 0xFF64748B.toInt() else 0xFF94A3B8.toInt())
+            setTextColor(textColor)
+            textSize = 13f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(if (isDark) 0xFF1A1D27.toInt() else 0xFFF8FAFC.toInt())
+                setStroke(dp(1), if (isDark) 0xFF262A38.toInt() else 0xFFE2E8F0.toInt())
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        }
+        lateinit var buildPaceButtons: () -> Unit
+        val customPaceApplyBtn = TextView(activity).apply {
+            text = "Set"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ThemeCoordinator.getContrastColor(primary))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(primary)
+            }
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setOnClickListener {
+                val secs = customPaceInput.text?.toString()?.trim()?.toLongOrNull()
+                if (secs == null || secs < 5L) {
+                    AppToast.show(activity, "Enter at least 5 seconds")
+                    return@setOnClickListener
+                }
+                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                PyqTimerCoordinator.setTargetPaceSecs(activity, secs)
+                customPaceRow.visibility = View.GONE
+                buildPaceButtons()
+                onModeChanged()
+            }
+        }
+        customPaceRow.addView(customPaceInput)
+        customPaceRow.addView(customPaceApplyBtn)
+
+        val pacePresets = listOf(
+            "Off" to 0L,
+            "60s" to 60L,
+            "90s" to 90L,
+            "2m" to 120L,
+            "Custom" to -1L
+        )
+        var showingCustomPace = false
+        buildPaceButtons = {
+            paceRow.removeAllViews()
+            val curTarget = PyqTimerCoordinator.getTargetPaceSecs(activity)
+            val isStandardPreset = pacePresets.any { it.second == curTarget && it.second >= 0L }
+            for (i in pacePresets.indices) {
+                val (rawLabel, secs) = pacePresets[i]
+                val isCustomBtn = secs < 0L
+                val isActive = if (isCustomBtn) {
+                    showingCustomPace || (curTarget > 0L && !isStandardPreset)
+                } else {
+                    !showingCustomPace && curTarget == secs
+                }
+                val label = if (isCustomBtn && curTarget > 0L && !isStandardPreset) {
+                    PyqTimerCoordinator.formatPaceShort(curTarget)
+                } else {
+                    rawLabel
+                }
+                val btn = TextView(activity).apply {
+                    text = label
+                    textSize = 12.5f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    minHeight = dp(40)
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    setTextColor(if (isActive) primary else textColor)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        if (isActive) {
+                            setColor(activity.tintedColor(primary, if (isDark) 35 else 20))
+                            setStroke(dp(2), primary)
+                        } else {
+                            setColor(if (isDark) 0xFF1A1D27.toInt() else 0xFFF8FAFC.toInt())
+                            setStroke(dp(1), if (isDark) 0xFF262A38.toInt() else 0xFFE2E8F0.toInt())
+                        }
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (i < pacePresets.size - 1) rightMargin = dp(6)
+                    }
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        if (isCustomBtn) {
+                            showingCustomPace = true
+                            if (curTarget > 0L) customPaceInput.setText(curTarget.toString())
+                            customPaceRow.visibility = View.VISIBLE
+                            customPaceInput.requestFocus()
+                            customPaceInput.setSelection(customPaceInput.text.length)
+                            buildPaceButtons()
+                        } else {
+                            showingCustomPace = false
+                            customPaceRow.visibility = View.GONE
+                            PyqTimerCoordinator.setTargetPaceSecs(activity, secs)
+                            buildPaceButtons()
+                            onModeChanged()
+                        }
+                    }
+                }
+                paceRow.addView(btn)
+            }
+        }
+        buildPaceButtons()
+        pyqPacePanel.addView(paceRow)
+        pyqPacePanel.addView(customPaceRow)
+        presetsWrapper.addView(pyqPacePanel)
+
         updatePresetsVisibility()
         root.addView(presetsWrapper)
 

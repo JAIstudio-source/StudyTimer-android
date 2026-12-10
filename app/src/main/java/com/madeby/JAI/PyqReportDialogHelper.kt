@@ -1,6 +1,5 @@
 package com.madeby.JAI
 
-import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -10,7 +9,6 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -120,16 +118,19 @@ object PyqReportDialogHelper {
                 setTextColor(0xFFEF4444.toInt())
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 setOnClickListener {
-                    AlertDialog.Builder(activity)
-                        .setTitle("Delete PYQ Session?")
-                        .setMessage("Remove \"${current.title}\" from your PYQ history?")
-                        .setPositiveButton("Delete") { _, _ ->
-                            PyqSessionStore.deleteSession(activity, current.id)
-                            onSessionMutated()
-                            dialog.dismiss()
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    DialogFactory.showConfirmationDialog(
+                        context = activity,
+                        themeCoordinator = theme,
+                        title = "Delete PYQ Session?",
+                        message = "Remove \"${current.title}\" from your PYQ history?",
+                        positiveText = "Delete",
+                        negativeText = "Cancel",
+                        isDestructive = true
+                    ) {
+                        PyqSessionStore.deleteSession(activity, current.id)
+                        onSessionMutated()
+                        dialog.dismiss()
+                    }
                 }
             }
             headerRow.addView(deleteBtn)
@@ -151,23 +152,22 @@ object PyqReportDialogHelper {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(2), 0, dp(4))
                 setOnClickListener {
-                    val input = EditText(activity).apply {
-                        setText(current.title)
-                        setSelection(text.length)
-                    }
-                    AlertDialog.Builder(activity)
-                        .setTitle("Rename PYQ Session")
-                        .setView(input)
-                        .setPositiveButton("Save") { _, _ ->
-                            val updated = PyqSessionStore.renameSession(activity, current.id, input.text.toString())
-                            if (updated != null) {
-                                current = updated
-                                renderContent()
-                                onSessionMutated()
-                            }
+                    DialogFactory.showInputDialog(
+                        context = activity,
+                        themeCoordinator = theme,
+                        title = "Rename PYQ Session",
+                        initialText = current.title,
+                        hint = "Session title",
+                        positiveText = "Save",
+                        negativeText = "Cancel"
+                    ) { newTitle ->
+                        val updated = PyqSessionStore.renameSession(activity, current.id, newTitle)
+                        if (updated != null) {
+                            current = updated
+                            renderContent()
+                            onSessionMutated()
                         }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    }
                 }
             }
             val titleTv = TextView(activity).apply {

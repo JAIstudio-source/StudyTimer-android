@@ -514,6 +514,8 @@ class MainActivity : AppCompatActivity() {
     private var lastIsBreakingState: Boolean? = null
     private var lastZenModeState: Boolean? = null
     private var lastShowPauseState: Boolean? = null
+    private var lastPyqOvertimeAlertQuestion: Int = -1
+    private var lastPyqPaceZone: Int = -1
     private var lastDayBucket: Long = -1L
     internal var cachedTodayStr = ""
     private var lastStatsMinuteTick: Long = -1L
@@ -2507,10 +2509,30 @@ class MainActivity : AppCompatActivity() {
                 val showCountdown = (timerMode == "COUNTDOWN" || isLectureModeActive) && isStudying
 
                 val isPyqActive = PyqTimerCoordinator.isPyqMode(timerMode) && isStudying
+                val pyqElapsed = if (isPyqActive) {
+                    PyqTimerCoordinator.getCurrentQuestionElapsedSecs(this@MainActivity, accumulatedStudy)
+                } else 0L
+                val pyqTargetPace = if (isPyqActive) PyqTimerCoordinator.getTargetPaceSecs(this@MainActivity) else 0L
+                if (isPyqActive && pyqTargetPace > 0L) {
+                    val qNum = PyqTimerCoordinator.getCurrentQuestionNumber(this@MainActivity)
+                    if (pyqElapsed >= pyqTargetPace && lastPyqOvertimeAlertQuestion != qNum) {
+                        lastPyqOvertimeAlertQuestion = qNum
+                        try { rootLayout.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) } catch (_: Exception) {}
+                    }
+                    val paceZone = when {
+                        pyqElapsed > pyqTargetPace -> 2
+                        pyqElapsed * 5L >= pyqTargetPace * 4L -> 1
+                        else -> 0
+                    }
+                    if (paceZone != lastPyqPaceZone) {
+                        lastPyqPaceZone = paceZone
+                        updateVisualStyles()
+                    }
+                } else if (lastPyqPaceZone != -1) {
+                    lastPyqPaceZone = -1
+                }
                 val nextStudyText = when {
-                    isPyqActive -> PyqSessionStore.formatClock(
-                        PyqTimerCoordinator.getCurrentQuestionElapsedSecs(this@MainActivity, accumulatedStudy)
-                    )
+                    isPyqActive -> PyqSessionStore.formatClock(pyqElapsed)
                     showCountdown -> {
                         if (focusRemainingSecs < 0L) {
                             "+${formatCountdown(-focusRemainingSecs)}"
@@ -2529,7 +2551,14 @@ class MainActivity : AppCompatActivity() {
                 val breakRemainingSecs = sharedPrefs.getLong("break_remaining_secs", 0L)
 
                 val nextBreakText = when {
-                    isPyqActive -> "Total ${formatTime(accumulatedStudy)}"
+                    isPyqActive -> {
+                        val avg = PyqTimerCoordinator.getLiveAverageSecs(this@MainActivity)
+                        if (avg > 0L) {
+                            "Total ${formatTime(accumulatedStudy)}  •  Avg ${PyqSessionStore.formatCompact(avg)}/Q"
+                        } else {
+                            "Total ${formatTime(accumulatedStudy)}"
+                        }
+                    }
                     isBreaking && timerMode == "COUNTDOWN" && breakCountdownSecs > 0L -> {
                         formatCountdown(breakRemainingSecs)
                     }
@@ -2705,6 +2734,8 @@ class MainActivity : AppCompatActivity() {
     internal fun handleNextQuestion() {
         if (currentTimerState != TimerState.STUDYING || !PyqTimerCoordinator.isPyqMode(timerMode)) return
         PyqTimerCoordinator.recordNextQuestion(this, accumulatedStudy)
+        lastPyqOvertimeAlertQuestion = -1
+        lastPyqPaceZone = -1
         try { rootLayout.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (_: Exception) {}
         if (hasTimerDisplays()) {
             studyTimerDisplay.text = "00:00"
@@ -2749,7 +2780,9 @@ class MainActivity : AppCompatActivity() {
 
     internal fun updateTimerRing(showCountdown: Boolean, animate: Boolean = true) {
         if (!::timerRing.isInitialized) return
-        val shouldShowCountdownRing = (timerMode == "COUNTDOWN") && !isLandscapeMode()
+        val pyqTargetPaceSecs = PyqTimerCoordinator.getTargetPaceSecs(this)
+        val isPyqWithTarget = PyqTimerCoordinator.isPyqMode(timerMode) && pyqTargetPaceSecs > 0L
+        val shouldShowCountdownRing = (timerMode == "COUNTDOWN" || isPyqWithTarget) && !isLandscapeMode()
         timerRing.visibility = if (shouldShowCountdownRing) View.VISIBLE else View.GONE
         if (!shouldShowCountdownRing) {
             timerRing.setTimerActive(false)
@@ -2787,6 +2820,21 @@ class MainActivity : AppCompatActivity() {
             (currentTimerState == TimerState.PAUSED && prePauseState == TimerState.BREAK)
 
         when {
+            studying && isPyqWithTarget -> {
+                val qElapsed = PyqTimerCoordinator.getCurrentQuestionElapsedSecs(this, accumulatedStudy)
+                if (qElapsed > pyqTargetPaceSecs) {
+                    val overtimeColor = if (isPomoWhite) 0xFF000000.toInt() else Color.parseColor("#EF4444")
+                    timerRing.setProgress(1f, overtimeColor, track, animate = shouldAnimate)
+                } else {
+                    val frac = ((pyqTargetPaceSecs - qElapsed).toFloat() / pyqTargetPaceSecs.toFloat()).coerceIn(0f, 1f)
+                    val warnColor = if (qElapsed * 5L >= pyqTargetPaceSecs * 4L && !isPomoWhite) {
+                        Color.parseColor("#F59E0B")
+                    } else {
+                        primaryRingColor
+                    }
+                    timerRing.setProgress(frac, warnColor, track, animate = shouldAnimate)
+                }
+            }
             studying && focusCountdownSecs > 0 -> {
                 if (focusRemainingSecs < 0L) {
                     val overtimeRingColor = if (isPomoWhite) 0xFF000000.toInt() else Color.parseColor("#F59E0B")
@@ -2819,6 +2867,8 @@ class MainActivity : AppCompatActivity() {
     internal fun handleStopSession(silent: Boolean = false) {
         lectureEndDialog?.dismiss()
         lectureEndDialog = null
+        lastPyqOvertimeAlertQuestion = -1
+        lastPyqPaceZone = -1
         val savedStudy = accumulatedStudy
         val savedBreak = currentBreakSeconds
         val pyqSessionRecord = if (PyqTimerCoordinator.isPyqMode(timerMode)) {

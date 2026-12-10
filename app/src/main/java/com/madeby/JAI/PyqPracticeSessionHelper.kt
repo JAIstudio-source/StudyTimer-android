@@ -1,6 +1,5 @@
 package com.madeby.JAI
 
-import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -791,12 +790,16 @@ object PyqPracticeSessionHelper {
         }
 
         finishTopBtn.setOnClickListener {
-            AlertDialog.Builder(host)
-                .setTitle("Finish PYQ Practice?")
-                .setMessage("Save your progress and open the session report?")
-                .setPositiveButton("Finish") { _, _ -> finalizeAndExit() }
-                .setNegativeButton("Continue", null)
-                .show()
+            DialogFactory.showConfirmationDialog(
+                context = host,
+                themeCoordinator = theme,
+                title = "Finish PYQ Practice?",
+                message = "Save your progress and open the session report?",
+                positiveText = "Finish",
+                negativeText = "Continue"
+            ) {
+                finalizeAndExit()
+            }
         }
 
         renderQuestion()

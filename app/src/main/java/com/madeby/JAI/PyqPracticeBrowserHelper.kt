@@ -1,12 +1,14 @@
 package com.madeby.JAI
 
-import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.inputmethod.EditorInfo
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -480,6 +482,7 @@ object PyqPracticeBrowserHelper {
         var selectedDiff = "all"
         var selectedType = "all"
         var selectedCount = 10
+        var isCustomCount = false
         var instantFeedback = true
 
         fun makeChipRow(
@@ -540,11 +543,59 @@ object PyqPracticeBrowserHelper {
                 { selectedType }
             ) { selectedType = it }
         }
+        lateinit var customCountRow: LinearLayout
+        lateinit var customCountInput: EditText
+
         makeChipRow(
             "Questions",
-            listOf("10" to "10 Qs", "20" to "20 Qs", "9999" to "All"),
-            { selectedCount.toString() }
-        ) { selectedCount = it.toIntOrNull() ?: 10 }
+            listOf("10" to "10 Qs", "20" to "20 Qs", "9999" to "All", "custom" to "Custom"),
+            { if (isCustomCount) "custom" else selectedCount.toString() }
+        ) { key ->
+            if (key == "custom") {
+                isCustomCount = true
+                customCountRow.visibility = View.VISIBLE
+                customCountInput.requestFocus()
+                customCountInput.setSelection(customCountInput.text.length)
+            } else {
+                isCustomCount = false
+                customCountRow.visibility = View.GONE
+                selectedCount = key.toIntOrNull() ?: 10
+            }
+        }
+
+        customCountInput = EditText(host).apply {
+            hint = "Enter count (1–${chapter.total})"
+            setText("15")
+            setHintTextColor(subColor)
+            setTextColor(textColor)
+            textSize = 13.5f
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(cardBg)
+                setStroke(dp(1), strokeColor)
+            }
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        customCountRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+            addView(customCountInput)
+            addView(TextView(host).apply {
+                text = "questions (max ${chapter.total})"
+                textSize = 12f
+                typeface = theme.getAppTypeface(isBold = false)
+                setTextColor(subColor)
+                setPadding(dp(10), 0, 0, 0)
+            })
+        }
+        root.addView(customCountRow)
         makeChipRow(
             "Feedback Mode",
             listOf("instant" to "Instant Solution", "test" to "Test Mode"),
@@ -568,6 +619,17 @@ object PyqPracticeBrowserHelper {
                 topMargin = dp(18)
             }
             setOnClickListener {
+                val effectiveCount = if (isCustomCount) {
+                    val parsed = customCountInput.text?.toString()?.trim()?.toIntOrNull()
+                    if (parsed == null || parsed <= 0) {
+                        AppToast.show(host, "Enter a valid number of questions (at least 1)")
+                        customCountInput.requestFocus()
+                        return@setOnClickListener
+                    }
+                    parsed
+                } else {
+                    selectedCount
+                }
                 isEnabled = false
                 text = "Loading Chapter..."
                 host.lifecycleScope.launch {
@@ -583,7 +645,7 @@ object PyqPracticeBrowserHelper {
                                 }
                             }
                             .shuffled()
-                            .take(selectedCount)
+                            .take(effectiveCount)
                         if (filtered.isEmpty()) {
                             AppToast.show(host, "No questions found for selected filter")
                             isEnabled = true
@@ -603,11 +665,12 @@ object PyqPracticeBrowserHelper {
                     }.onFailure { err ->
                         isEnabled = true
                         text = "Start PYQ Practice"
-                        AlertDialog.Builder(host)
-                            .setTitle("Download Failed")
-                            .setMessage(err.message ?: "Unable to download chapter questions.")
-                            .setPositiveButton("OK", null)
-                            .show()
+                        DialogFactory.showInfoDialog(
+                            context = host,
+                            themeCoordinator = theme,
+                            title = "Download Failed",
+                            message = err.message ?: "Unable to download chapter questions."
+                        )
                     }
                 }
             }

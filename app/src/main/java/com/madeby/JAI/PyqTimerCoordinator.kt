@@ -17,10 +17,32 @@ object PyqTimerCoordinator {
     private const val KEY_QUESTION_NUM = "pyq_question_number"
     private const val KEY_QUESTION_START_SECS = "pyq_question_start_study_secs"
     private const val KEY_SESSION_START_MS = "pyq_session_start_ms"
+    private const val KEY_TARGET_PACE_SECS = "pyq_target_pace_secs"
 
     private const val MIN_TRAILING_QUESTION_SECS = 3L
 
     fun isPyqMode(timerMode: String?): Boolean = timerMode == MODE_PYQ
+
+    fun getTargetPaceSecs(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getLong(KEY_TARGET_PACE_SECS, 0L).coerceAtLeast(0L)
+    }
+
+    fun setTargetPaceSecs(context: Context, secs: Long) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(KEY_TARGET_PACE_SECS, secs.coerceAtLeast(0L)).apply()
+    }
+
+    fun formatPaceShort(secs: Long): String {
+        if (secs <= 0L) return "Off"
+        val m = secs / 60L
+        val s = secs % 60L
+        return when {
+            m == 0L -> "${s}s"
+            s == 0L -> "${m}m"
+            else -> "${m}m ${s}s"
+        }
+    }
 
     fun isPyqMode(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

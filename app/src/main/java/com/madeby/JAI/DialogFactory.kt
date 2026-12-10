@@ -173,4 +173,94 @@ object DialogFactory {
         dialog.show()
         return dialog
     }
+
+    /**
+     * Shows a standardized single-line text input dialog styled with ThemeCoordinator.
+     */
+    fun showInputDialog(
+        context: Context,
+        themeCoordinator: ThemeCoordinator,
+        title: String,
+        initialText: String = "",
+        hint: String = "",
+        positiveText: String = "Save",
+        negativeText: String = "Cancel",
+        onConfirm: (String) -> Unit
+    ): Dialog {
+        val (dialog, root) = createBaseDialog(context, themeCoordinator)
+
+        root.addView(TextView(context).apply {
+            text = title
+            setTextColor(themeCoordinator.textColor)
+            textSize = 18f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(0, 0, 0, dp(context, 12))
+        })
+
+        val isDark = themeCoordinator.isDarkMode()
+        val input = EditText(context).apply {
+            setText(initialText)
+            setSelection(text.length)
+            this.hint = hint
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setTextColor(themeCoordinator.textColor)
+            setHintTextColor(if (isDark) 0xFF94A3B8.toInt() else 0xFF64748B.toInt())
+            textSize = 14f
+            setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(context, 12).toFloat()
+                setColor(if (isDark) 0xFF171A24.toInt() else 0xFFF1F5F9.toInt())
+                setStroke(dp(context, 1), tintedColor(themeCoordinator.textColor, 40))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(context, 18)
+            }
+        }
+        root.addView(input)
+
+        val btnRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+
+        btnRow.addView(TextView(context).apply {
+            text = negativeText
+            setTextColor(themeCoordinator.textColor)
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
+            background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 30), 16f)
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        btnRow.addView(TextView(context).apply {
+            text = positiveText
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setPadding(dp(context, 16), dp(context, 10), dp(context, 16), dp(context, 10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(context, 16).toFloat()
+                setColor(themeCoordinator.primaryColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(dp(context, 8), 0, 0, 0)
+            }
+            setOnClickListener {
+                val value = input.text?.toString().orEmpty()
+                dialog.dismiss()
+                onConfirm(value)
+            }
+        })
+
+        root.addView(btnRow)
+        dialog.show()
+        return dialog
+    }
 }

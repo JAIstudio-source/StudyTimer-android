@@ -151,7 +151,15 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
 
         when (host.currentTimerState) {
             TimerState.IDLE -> {
-                applyStatusBadgePill(host.getString(R.string.ready_to_track), null, null)
+                val pyqTarget = if (PyqTimerCoordinator.isPyqMode(host.timerMode)) {
+                    PyqTimerCoordinator.getTargetPaceSecs(host)
+                } else 0L
+                val idleBadge = if (pyqTarget > 0L) {
+                    "PYQ • TARGET ${PyqTimerCoordinator.formatPaceShort(pyqTarget).uppercase()}"
+                } else {
+                    host.getString(R.string.ready_to_track)
+                }
+                applyStatusBadgePill(idleBadge, null, null)
                 host.studyTimerDisplay.setTextColor(timerColor)
                 if (!host.isZenModeActive) host.breakTimerDisplay.visibility = View.GONE
                 host.pauseBtn.visibility = View.VISIBLE
@@ -183,17 +191,33 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
             TimerState.STUDYING -> {
                 val isOvertime = host.timerMode == "COUNTDOWN" && host.focusRemainingSecs < 0L
                 val isPyq = PyqTimerCoordinator.isPyqMode(host.timerMode)
+                val pyqTarget = if (isPyq) PyqTimerCoordinator.getTargetPaceSecs(host) else 0L
+                val pyqElapsed = if (isPyq && pyqTarget > 0L) {
+                    PyqTimerCoordinator.getCurrentQuestionElapsedSecs(host, host.accumulatedStudy)
+                } else 0L
+                val pyqOvertime = isPyq && pyqTarget > 0L && pyqElapsed > pyqTarget
+                val pyqWarning = isPyq && pyqTarget > 0L && !pyqOvertime && (pyqElapsed * 5L >= pyqTarget * 4L)
+                val qNum = if (isPyq) PyqTimerCoordinator.getCurrentQuestionNumber(host) else 1
                 val stateTitle = when {
                     host.timerMode == "LECTURE" -> "LECTURE IN PROGRESS"
-                    isPyq -> "Q${PyqTimerCoordinator.getCurrentQuestionNumber(host)} • PYQ"
+                    pyqOvertime -> "Q${qNum} • OVERTIME"
+                    isPyq && pyqTarget > 0L -> "Q${qNum} • TARGET ${PyqTimerCoordinator.formatPaceShort(pyqTarget).uppercase()}"
+                    isPyq -> "Q${qNum} • PYQ"
                     isOvertime -> "OVERTIME"
                     else -> host.getString(R.string.learning_time)
                 }
-                if (isOvertime) {
-                    val amber = Color.parseColor("#F59E0B")
-                    applyStatusBadgePill(stateTitle, amber, Color.argb(130, Color.red(amber), Color.green(amber), Color.blue(amber)))
-                } else {
-                    applyStatusBadgePill(stateTitle, null, null)
+                when {
+                    pyqOvertime -> {
+                        val red = Color.parseColor("#EF4444")
+                        applyStatusBadgePill(stateTitle, red, Color.argb(130, Color.red(red), Color.green(red), Color.blue(red)))
+                    }
+                    isOvertime || pyqWarning -> {
+                        val amber = Color.parseColor("#F59E0B")
+                        applyStatusBadgePill(stateTitle, amber, Color.argb(130, Color.red(amber), Color.green(amber), Color.blue(amber)))
+                    }
+                    else -> {
+                        applyStatusBadgePill(stateTitle, null, null)
+                    }
                 }
                 host.studyTimerDisplay.setTextColor(timerColor)
                 host.breakTimerDisplay.setTextColor(if (isBrightSurface) 0xFF475569.toInt() else 0xFFFFFFFF.toInt())
