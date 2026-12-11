@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -14,6 +15,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -57,7 +59,7 @@ object PyqPracticeBrowserHelper {
         val headerRow = LinearLayout(host).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(12))
+            setPadding(0, 0, 0, dp(14))
         }
         val titleCol = LinearLayout(host).apply {
             orientation = LinearLayout.VERTICAL
@@ -81,30 +83,13 @@ object PyqPracticeBrowserHelper {
         val headerSubTv = TextView(host).apply {
             text = initialExam.subtitle
             textSize = 11.5f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setTextColor(subColor)
             setPadding(0, dp(2), 0, 0)
         }
         titleCol.addView(headerSubTv)
         headerRow.addView(titleCol)
-
-        fun makeIconBtn(symbol: String, tint: Int, onClick: () -> Unit): TextView {
-            return TextView(host).apply {
-                text = symbol
-                textSize = 15f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(tint)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(elevatedBg)
-                    setStroke(dp(1), strokeColor)
-                }
-                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
-                    marginStart = dp(8)
-                }
-                setOnClickListener { onClick() }
-            }
-        }
 
         var selectedExam = initialExam
         var currentIndex: PyqBankIndex? = null
@@ -113,9 +98,26 @@ object PyqPracticeBrowserHelper {
 
         lateinit var loadIndex: (Boolean) -> Unit
 
-        val refreshBtn = makeIconBtn("↻", primary) { loadIndex(true) }
+        val refreshBtn = PyqUiPolish.makeCircleDrawableButton(
+            host = host,
+            iconRes = R.drawable.ic_refresh,
+            tint = primary,
+            bgColor = elevatedBg,
+            strokeColor = strokeColor,
+            contentDesc = "Refresh PYQ bank",
+            iconSizeDp = 18
+        ) { loadIndex(true) }
         headerRow.addView(refreshBtn)
-        headerRow.addView(makeIconBtn("✕", subColor) { dialog.dismiss() })
+        headerRow.addView(
+            PyqUiPolish.makeCircleIconButton(
+                host = host,
+                symbol = "✕",
+                tint = subColor,
+                bgColor = elevatedBg,
+                strokeColor = strokeColor,
+                contentDesc = "Close"
+            ) { dialog.dismiss() }
+        )
         root.addView(headerRow)
 
         // Exam Category Selector (Segmented Pill Bar)
@@ -131,7 +133,7 @@ object PyqPracticeBrowserHelper {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(12)
+                bottomMargin = dp(10)
             }
         }
         root.addView(examBar)
@@ -139,9 +141,11 @@ object PyqPracticeBrowserHelper {
         // Subject Category Tabs (Horizontal Scroll for 3-4+ subjects)
         val subjectScroll = HorizontalScrollView(host).apply {
             isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPaddingRelative(0, 0, dp(16), 0)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                dp(40)
             ).apply {
                 bottomMargin = dp(10)
             }
@@ -164,24 +168,28 @@ object PyqPracticeBrowserHelper {
                 setColor(cardBg)
                 setStroke(dp(1), strokeColor)
             }
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPaddingRelative(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(10)
+                bottomMargin = dp(14)
             }
         }
         root.addView(searchBox)
 
-        val loadingBar = ProgressBar(host).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(28)
-                bottomMargin = dp(28)
-            }
+        // Fixed-height content stage so switching exams never resizes or shakes the dialog
+        val contentStage = FrameLayout(host).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (host.resources.displayMetrics.heightPixels * 0.50f).toInt()
+            )
         }
-        root.addView(loadingBar)
+
+        val loadingBar = ProgressBar(host).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER)
+        }
+        contentStage.addView(loadingBar)
 
         val errorTv = TextView(host).apply {
             visibility = View.GONE
@@ -193,25 +201,28 @@ object PyqPracticeBrowserHelper {
                 setStroke(dp(1), 0x44EF4444)
             }
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
             ).apply {
                 topMargin = dp(8)
-                bottomMargin = dp(8)
             }
         }
-        root.addView(errorTv)
+        contentStage.addView(errorTv)
 
         val scroll = ScrollView(host).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (host.resources.displayMetrics.heightPixels * 0.50f).toInt()
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
             )
         }
         val listHolder = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(listHolder)
-        root.addView(scroll)
+        contentStage.addView(scroll)
+        root.addView(contentStage)
 
         fun renderExamTabs() {
             examBar.removeAllViews()
@@ -317,7 +328,7 @@ object PyqPracticeBrowserHelper {
                         setColor(cardBg)
                         setStroke(dp(1), strokeColor)
                     }
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    setPaddingRelative(dp(14), dp(12), dp(14), dp(12))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -326,6 +337,7 @@ object PyqPracticeBrowserHelper {
                     }
                     isClickable = true
                     isFocusable = true
+                    PyqUiPolish.attachPressScale(this, scale = 0.98f)
                     setOnClickListener {
                         showChapterSetupDialog(host, selectedExam, subject.name, ch) {
                             dialog.dismiss()
@@ -395,8 +407,8 @@ object PyqPracticeBrowserHelper {
         loadIndex = { forceRefresh ->
             loadingBar.visibility = View.VISIBLE
             errorTv.visibility = View.GONE
-            scroll.visibility = View.GONE
-            subjectTabsRow.removeAllViews()
+            scroll.visibility = View.INVISIBLE
+            subjectScroll.visibility = View.INVISIBLE
             val targetExam = selectedExam
             host.lifecycleScope.launch {
                 val res = PyqBankRepository.fetchIndex(host, forceRefresh = forceRefresh, examId = targetExam.id)
@@ -404,6 +416,7 @@ object PyqPracticeBrowserHelper {
                 loadingBar.visibility = View.GONE
                 res.onSuccess { idx ->
                     currentIndex = idx
+                    subjectScroll.visibility = View.VISIBLE
                     scroll.visibility = View.VISIBLE
                     renderChapters()
                 }.onFailure { err ->
@@ -496,14 +509,15 @@ object PyqPracticeBrowserHelper {
                 textSize = 12f
                 typeface = theme.getAppTypeface(isBold = true)
                 setTextColor(subColor)
-                setPadding(0, dp(8), 0, dp(6))
+                setPadding(0, dp(14), 0, dp(6))
             })
             val row = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
             fun redraw() {
                 row.removeAllViews()
                 val cur = selectedKeyProvider()
-                for ((key, title) in options) {
+                options.forEachIndexed { index, (key, title) ->
                     val active = key == cur
+                    val isLast = index == options.lastIndex
                     row.addView(TextView(host).apply {
                         text = title
                         textSize = 12f
@@ -517,8 +531,9 @@ object PyqPracticeBrowserHelper {
                         }
                         setPadding(dp(8), dp(9), dp(8), dp(9))
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            setMargins(dp(3), 0, dp(3), 0)
+                            if (!isLast) marginEnd = dp(8)
                         }
+                        PyqUiPolish.attachPressScale(this)
                         setOnClickListener {
                             onSelect(key)
                             redraw()
@@ -616,8 +631,9 @@ object PyqPracticeBrowserHelper {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(48)
             ).apply {
-                topMargin = dp(18)
+                topMargin = dp(20)
             }
+            PyqUiPolish.attachPressScale(this)
             setOnClickListener {
                 val effectiveCount = if (isCustomCount) {
                     val parsed = customCountInput.text?.toString()?.trim()?.toIntOrNull()
@@ -637,9 +653,10 @@ object PyqPracticeBrowserHelper {
                     res.onSuccess { allQs ->
                         val filtered = allQs
                             .filter { selectedDiff == "all" || it.difficulty.equals(selectedDiff, ignoreCase = true) }
+                            .filter { !(it.type.equals("single_correct", ignoreCase = true) && it.opts.size < 4) }
                             .filter {
                                 when (selectedType) {
-                                    "mcq" -> it.type.equals("single_correct", ignoreCase = true) || it.opts.isNotEmpty()
+                                    "mcq" -> it.type.equals("single_correct", ignoreCase = true) || (!it.type.equals("numerical", ignoreCase = true) && !it.type.equals("descriptive", ignoreCase = true) && it.opts.isNotEmpty())
                                     "descriptive" -> it.type.equals("descriptive", ignoreCase = true)
                                     else -> true
                                 }

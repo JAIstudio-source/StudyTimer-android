@@ -338,14 +338,29 @@ object PyqPracticeSessionHelper {
                 }
             }
 
+            val matchedSubject = SubjectTagManager.getAllSubjects(host)
+                .firstOrNull { it.name.equals(subjectName, ignoreCase = true) }
+            val endedAtMs = System.currentTimeMillis()
+
             if (totalElapsedSecs >= 60L) {
                 val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 val sp = host.getSharedPreferences("StudyTimerPrefs", android.content.Context.MODE_PRIVATE)
                 val curFocus = sp.getLong("${todayStr}_focus_total", 0L)
                 sp.edit().putLong("${todayStr}_focus_total", curFocus + totalElapsedSecs).apply()
-                TimelineLogger.record(host, TimerState.IDLE)
+                val blockStartMs = (endedAtMs - (totalElapsedSecs * 1000L)).coerceAtLeast(0L)
+                TimelineLogger.addBlock(
+                    context = host,
+                    startMs = blockStartMs,
+                    endMs = endedAtMs,
+                    state = TimerState.STUDYING.name,
+                    subId = matchedSubject?.id,
+                    subName = matchedSubject?.name ?: subjectName,
+                    subColor = matchedSubject?.colorHex ?: "#3B82F6"
+                )
                 host.statsDirty = true
+                host.tabPageCache.clear()
                 host.invalidateStatsCache()
+                host.recalculateStreak(todayExtra = totalElapsedSecs)
                 CoroutineScope(Dispatchers.IO).launch {
                     if (AuthManager.isLoggedIn(host)) {
                         CloudSyncManager.syncDataToCloud(host)
@@ -353,15 +368,13 @@ object PyqPracticeSessionHelper {
                 }
             }
 
-            val matchedSubject = SubjectTagManager.getAllSubjects(host)
-                .firstOrNull { it.name.equals(subjectName, ignoreCase = true) }
             val savedRecord = if (recordedLaps.isNotEmpty()) {
                 val rec = PyqSessionStore.createSessionRecord(
                     subjectId = matchedSubject?.id ?: "",
                     subjectName = subjectName,
                     subjectColorHex = matchedSubject?.colorHex ?: "#3B82F6",
                     startedAtMs = sessionStartedAtMs,
-                    endedAtMs = System.currentTimeMillis(),
+                    endedAtMs = endedAtMs,
                     totalDurationSecs = totalElapsedSecs,
                     laps = recordedLaps,
                     customTitle = "PYQ • $chapterName"
@@ -374,7 +387,7 @@ object PyqPracticeSessionHelper {
                     subjectName = subjectName,
                     subjectColorHex = matchedSubject?.colorHex ?: "#3B82F6",
                     startedAtMs = sessionStartedAtMs,
-                    endedAtMs = System.currentTimeMillis(),
+                    endedAtMs = endedAtMs,
                     totalDurationSecs = totalElapsedSecs,
                     laps = listOf(PyqQuestionLap(1, questionElapsedMap[0] ?: 0L)),
                     customTitle = "PYQ • $chapterName"
@@ -474,21 +487,29 @@ object PyqPracticeSessionHelper {
                 )
             }
 
-            fun showSolutionCard() {
+            fun showSolutionCard(forceRebuild: Boolean = false) {
                 if (!instantFeedback || !checkedQuestions.contains(currentIndex)) return
+                if (forceRebuild) solutionContainer.removeAllViews()
                 if (solutionContainer.childCount > 0) return
                 val isDescriptive = q.type.equals("descriptive", ignoreCase = true)
-                val isNumerical = !isDescriptive && q.opts.isEmpty()
+                val isNumerical = q.type.equals("numerical", ignoreCase = true) || (!isDescriptive && q.opts.isEmpty())
+                val descChoice = if (isDescriptive) selectedAnswers[currentIndex] else null
                 val isCorrect = when {
-                    isDescriptive -> selectedAnswers[currentIndex] == 1
+                    isDescriptive -> descChoice == 1
                     isNumerical -> isNumericalCorrect(enteredNumericalAnswers[currentIndex], q.numAns)
                     else -> selectedAnswers[currentIndex] == q.ans
                 }
-                val accentColor = if (isCorrect) 0xFF10B981.toInt() else 0xFFEF4444.toInt()
-                val solBgColor = if (isCorrect) {
-                    if (isDark) 0xFF121C24.toInt() else 0xFFF0FDF4.toInt()
-                } else {
-                    if (isDark) 0xFF231419.toInt() else 0xFFFEF2F2.toInt()
+                val accentColor = when {
+                    isDescriptive && descChoice == null -> primary
+                    isDescriptive && descChoice == 0 -> 0xFFF59E0B.toInt()
+                    isCorrect -> 0xFF10B981.toInt()
+                    else -> 0xFFEF4444.toInt()
+                }
+                val solBgColor = when {
+                    isDescriptive && descChoice == null -> cardBg
+                    isDescriptive && descChoice == 0 -> if (isDark) 0xFF241D12.toInt() else 0xFFFFFBEB.toInt()
+                    isCorrect -> if (isDark) 0xFF121C24.toInt() else 0xFFF0FDF4.toInt()
+                    else -> if (isDark) 0xFF231419.toInt() else 0xFFFEF2F2.toInt()
                 }
                 val solCard = LinearLayout(host).apply {
                     orientation = LinearLayout.VERTICAL
@@ -507,7 +528,11 @@ object PyqPracticeSessionHelper {
                     }
                 }
                 val ansLabel = when {
-                    isDescriptive -> "Model Answer"
+                    isDescriptive -> when (descChoice) {
+                        1 -> "Model Answer • Got it"
+                        0 -> "Model Answer • Needs Review"
+                        else -> "Model Answer"
+                    }
                     q.ans != null -> {
                         val optLetter = listOf("A", "B", "C", "D").getOrElse(q.ans - 1) { q.ans.toString() }
                         if (isCorrect) "Correct! (Option $optLetter)" else "Incorrect — Correct Answer: Option $optLetter"
@@ -532,7 +557,127 @@ object PyqPracticeSessionHelper {
                 FontStyleManager.applyRecursively(solutionContainer)
             }
 
-            if (q.opts.isNotEmpty()) {
+            if (q.type.equals("descriptive", ignoreCase = true)) {
+                val qIdxForDesc = currentIndex
+                val alreadyRevealed = checkedQuestions.contains(qIdxForDesc)
+
+                val selfCheckContainer = LinearLayout(host).apply {
+                    orientation = LinearLayout.VERTICAL
+                    visibility = if (alreadyRevealed) View.VISIBLE else View.GONE
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = dp(12)
+                    }
+                }
+
+                val showAnsBtn = Button(host).apply {
+                    text = "Show Model Answer"
+                    textSize = 14f
+                    isAllCaps = false
+                    typeface = theme.getAppTypeface(isBold = true)
+                    visibility = if (alreadyRevealed) View.GONE else View.VISIBLE
+                    setTextColor(ThemeCoordinator.getContrastColor(primary))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(primary)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(46)
+                    ).apply {
+                        bottomMargin = dp(10)
+                    }
+                    PyqUiPolish.attachPressScale(this)
+                    setOnClickListener {
+                        checkedQuestions.add(qIdxForDesc)
+                        visibility = View.GONE
+                        showSolutionCard()
+                        selfCheckContainer.visibility = View.VISIBLE
+                    }
+                }
+                bodyContainer.addView(showAnsBtn)
+
+                selfCheckContainer.addView(TextView(host).apply {
+                    text = "SELF-CHECK AFTER REVIEWING"
+                    textSize = 10.5f
+                    letterSpacing = 0.12f
+                    typeface = theme.getAppTypeface(isBold = true)
+                    setTextColor(subColor)
+                    setPadding(0, dp(2), 0, dp(8))
+                })
+
+                val descRow = LinearLayout(host).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                }
+
+                lateinit var gotItBtn: Button
+                lateinit var reviewBtn: Button
+
+                fun refreshDescSelfCheckButtons() {
+                    val choice = selectedAnswers[qIdxForDesc]
+                    val gotItSelected = choice == 1
+                    val reviewSelected = choice == 0
+
+                    gotItBtn.setTextColor(if (gotItSelected) 0xFFFFFFFF.toInt() else 0xFF10B981.toInt())
+                    gotItBtn.background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (gotItSelected) 0xFF10B981.toInt() else if (isDark) 0x1A10B981 else 0x1210B981)
+                        setStroke(dp(if (gotItSelected) 0 else 1), 0x5510B981)
+                    }
+
+                    reviewBtn.setTextColor(if (reviewSelected) 0xFFFFFFFF.toInt() else 0xFFF59E0B.toInt())
+                    reviewBtn.background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (reviewSelected) 0xFFF59E0B.toInt() else if (isDark) 0x1AF59E0B else 0x12F59E0B)
+                        setStroke(dp(if (reviewSelected) 0 else 1), 0x55F59E0B)
+                    }
+                }
+
+                gotItBtn = Button(host).apply {
+                    text = "Got it ✓"
+                    textSize = 13.5f
+                    isAllCaps = false
+                    typeface = theme.getAppTypeface(isBold = true)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) }
+                    PyqUiPolish.attachPressScale(this)
+                    setOnClickListener {
+                        selectedAnswers[qIdxForDesc] = 1
+                        checkedQuestions.add(qIdxForDesc)
+                        try { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
+                        refreshDescSelfCheckButtons()
+                        showSolutionCard(forceRebuild = true)
+                    }
+                }
+                reviewBtn = Button(host).apply {
+                    text = "Needs Review"
+                    textSize = 13.5f
+                    isAllCaps = false
+                    typeface = theme.getAppTypeface(isBold = true)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                    PyqUiPolish.attachPressScale(this)
+                    setOnClickListener {
+                        selectedAnswers[qIdxForDesc] = 0
+                        checkedQuestions.add(qIdxForDesc)
+                        try { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
+                        refreshDescSelfCheckButtons()
+                        showSolutionCard(forceRebuild = true)
+                    }
+                }
+                refreshDescSelfCheckButtons()
+                descRow.addView(gotItBtn)
+                descRow.addView(reviewBtn)
+                selfCheckContainer.addView(descRow)
+
+                bodyContainer.addView(solutionContainer)
+                bodyContainer.addView(selfCheckContainer)
+                showSolutionCard()
+            } else if (!q.type.equals("numerical", ignoreCase = true) && q.opts.isNotEmpty()) {
                 val labels = listOf("A", "B", "C", "D")
                 val optionViews = mutableListOf<Triple<Int, LinearLayout, TextView>>()
 
@@ -618,75 +763,6 @@ object PyqPracticeSessionHelper {
                     bodyContainer.addView(optCard)
                 }
                 refreshOptionStyles()
-            } else if (q.type.equals("descriptive", ignoreCase = true)) {
-                val qIdxForDesc = currentIndex
-                val descRow = LinearLayout(host).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        bottomMargin = dp(10)
-                    }
-                }
-                val showAnsBtn = Button(host).apply {
-                    text = if (checkedQuestions.contains(qIdxForDesc)) "Model Answer Shown" else "Show Model Answer"
-                    textSize = 13f
-                    isAllCaps = false
-                    isEnabled = !checkedQuestions.contains(qIdxForDesc)
-                    setTextColor(ThemeCoordinator.getContrastColor(primary))
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(primary)
-                    }
-                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { marginEnd = dp(6) }
-                    setOnClickListener {
-                        checkedQuestions.add(qIdxForDesc)
-                        isEnabled = false
-                        text = "Model Answer Shown"
-                        showSolutionCard()
-                    }
-                }
-                val gotItBtn = Button(host).apply {
-                    text = "Got it ✓"
-                    textSize = 12.5f
-                    isAllCaps = false
-                    setTextColor(0xFF10B981.toInt())
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(if (isDark) 0x2210B981 else 0x1410B981)
-                        setStroke(dp(1), 0x5510B981)
-                    }
-                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
-                    setOnClickListener {
-                        selectedAnswers[qIdxForDesc] = 1
-                        checkedQuestions.add(qIdxForDesc)
-                        showSolutionCard()
-                        AppToast.show(host, "Marked as Got it")
-                    }
-                }
-                val reviewBtn = Button(host).apply {
-                    text = "Review ✗"
-                    textSize = 12.5f
-                    isAllCaps = false
-                    setTextColor(0xFFEF4444.toInt())
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(if (isDark) 0x22EF4444 else 0x14EF4444)
-                        setStroke(dp(1), 0x55EF4444)
-                    }
-                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
-                    setOnClickListener {
-                        selectedAnswers[qIdxForDesc] = 0
-                        checkedQuestions.add(qIdxForDesc)
-                        showSolutionCard()
-                        AppToast.show(host, "Marked for Review")
-                    }
-                }
-                descRow.addView(showAnsBtn)
-                descRow.addView(gotItBtn)
-                descRow.addView(reviewBtn)
-                bodyContainer.addView(descRow)
             } else {
                 // Numerical input card
                 val numCard = LinearLayout(host).apply {
@@ -759,8 +835,10 @@ object PyqPracticeSessionHelper {
                 bodyContainer.addView(numCard)
             }
 
-            bodyContainer.addView(solutionContainer)
-            showSolutionCard()
+            if (!q.type.equals("descriptive", ignoreCase = true)) {
+                bodyContainer.addView(solutionContainer)
+                showSolutionCard()
+            }
 
             FontStyleManager.applyRecursively(root)
         }

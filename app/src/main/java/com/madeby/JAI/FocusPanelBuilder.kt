@@ -309,7 +309,7 @@ class FocusPanelBuilder(private val host: MainActivity) {
                 }
                 goalPill.addView(clearGoalBtn)
                 sessionPillsRow.addView(goalPill)
-            } else if (showSubjectTagging) {
+            } else if (showSubjectTagging && !PyqTimerCoordinator.isPyqMode(timerMode)) {
                 val hasSubTopic = !activeSubTopic.isNullOrBlank()
                 val topicLabel = if (hasSubTopic) activeSubTopic else "Chapters"
                 val topicPill = LinearLayout(this).apply {
@@ -406,6 +406,41 @@ class FocusPanelBuilder(private val host: MainActivity) {
             }
             modePill.addView(modeText)
             sessionPillsRow.addView(modePill)
+
+            if (isTimerIdle && PyqTimerCoordinator.isPyqMode(timerMode)) {
+                val pyqBankPill = LinearLayout(this).apply {
+                    tag = "pyq_bank_pill"
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = "Open PYQ Bank"
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(16).toFloat()
+                        setColor(if (useLightPillSurface) lightPillFill else tintedColor(themeCoordinator.primaryColor, 36))
+                        setStroke(dp(1), if (useLightPillSurface) themeCoordinator.primaryColor else tintedColor(themeCoordinator.primaryColor, 150))
+                    }
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        dp(38)
+                    ).apply {
+                        marginStart = dp(8)
+                    }
+                    PyqUiPolish.attachPressScale(this)
+                    setOnClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        PyqPracticeBrowserHelper.show(host)
+                    }
+                    addView(TextView(this@FocusPanelBuilder.host).apply {
+                        text = "PYQ Bank →"
+                        textSize = 12f
+                        typeface = themeCoordinator.getAppTypeface(isBold = true)
+                        setTextColor(if (useLightPillSurface) themeCoordinator.primaryColor else 0xFFFFFFFF.toInt())
+                    })
+                }
+                sessionPillsRow.addView(pyqBankPill)
+            }
 
             sessionScrollWrapper.addView(sessionPillsRow)
             host.modeOptionsPill = sessionScrollWrapper

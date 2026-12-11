@@ -270,34 +270,6 @@ object TimerModeBottomSheet {
         buildModeRows()
         root.addView(modesContainer)
 
-        val browsePyqBankBtn = TextView(activity).apply {
-            text = "Explore PYQ & Test (Chapter-wise) →"
-            textSize = 13f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(primary)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(activity.tintedColor(primary, if (isDark) 28 else 18))
-                setStroke(dp(1), activity.tintedColor(primary, 90))
-            }
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(10)
-            }
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                dialog.dismiss()
-                PyqPracticeBrowserHelper.show(activity)
-            }
-        }
-        root.addView(browsePyqBankBtn)
-
         // Presets Section Header
         pomoPresetsPanel.addView(TextView(activity).apply {
             text = "Interval Presets"
@@ -515,6 +487,33 @@ object TimerModeBottomSheet {
         buildPaceButtons()
         pyqPacePanel.addView(paceRow)
         pyqPacePanel.addView(customPaceRow)
+        pyqPacePanel.addView(TextView(activity).apply {
+            text = "Open PYQ Bank (Chapter-wise) →"
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(primary)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(activity.tintedColor(primary, if (isDark) 28 else 18))
+                setStroke(dp(1), activity.tintedColor(primary, 90))
+            }
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(12)
+            }
+            isClickable = true
+            isFocusable = true
+            PyqUiPolish.attachPressScale(this)
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                dialog.dismiss()
+                PyqPracticeBrowserHelper.show(activity)
+            }
+        })
         presetsWrapper.addView(pyqPacePanel)
 
         updatePresetsVisibility()

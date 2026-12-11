@@ -14,6 +14,87 @@ import android.webkit.WebViewClient
  */
 object PyqKatexWebViewHelper {
 
+    /**
+     * Converts raw LaTeX/Markdown question text into clean, readable Unicode for
+     * lightweight 2-line TextView previews (e.g. inside PyqReportDialogHelper)
+     * without spawning dozens of WebViews.
+     */
+    fun toReadablePreview(raw: String): String {
+        if (raw.isBlank()) return ""
+        var s = raw
+            .replace("[IMAGE]", "[Diagram]")
+            .replace("$$", "")
+            .replace("$", "")
+            .replace("\\(", "")
+            .replace("\\)", "")
+            .replace("\\[", "")
+            .replace("\\]", "")
+            .replace("\\left", "")
+            .replace("\\right", "")
+
+        // Unwrap formatting macros like \text{...}, \mathrm{...}, \mathbf{...}
+        val unwrapRegex = Regex("""\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}""")
+        repeat(3) {
+            s = unwrapRegex.replace(s) { it.groupValues[1] }
+        }
+
+        // Convert \frac{a}{b} -> a/b or (a)/(b)
+        val fracRegex = Regex("""\\d?frac\{([^{}]*)\}\{([^{}]*)\}""")
+        repeat(3) {
+            s = fracRegex.replace(s) { m ->
+                val num = m.groupValues[1].trim()
+                val den = m.groupValues[2].trim()
+                val nStr = if (num.length <= 2 || !num.contains(' ')) num else "($num)"
+                val dStr = if (den.length <= 2 || !den.contains(' ')) den else "($den)"
+                "$nStr/$dStr"
+            }
+        }
+
+        // Convert \sqrt{x} -> √(x)
+        val sqrtRegex = Regex("""\\sqrt\{([^{}]*)\}""")
+        s = sqrtRegex.replace(s) { "√(${it.groupValues[1].trim()})" }
+
+        // Common LaTeX symbols -> Unicode
+        val symbols = listOf(
+            "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ",
+            "\\Delta" to "Δ", "\\epsilon" to "ε", "\\varepsilon" to "ε",
+            "\\theta" to "θ", "\\Theta" to "Θ", "\\lambda" to "λ", "\\Lambda" to "Λ",
+            "\\mu" to "μ", "\\nu" to "ν", "\\pi" to "π", "\\rho" to "ρ",
+            "\\sigma" to "σ", "\\Sigma" to "Σ", "\\tau" to "τ", "\\phi" to "φ",
+            "\\Phi" to "Φ", "\\psi" to "ψ", "\\omega" to "ω", "\\Omega" to "Ω",
+            "\\infty" to "∞", "\\times" to "×", "\\cdot" to "·", "\\div" to "÷",
+            "\\pm" to "±", "\\mp" to "∓", "\\leq" to "≤", "\\le" to "≤",
+            "\\geq" to "≥", "\\ge" to "≥", "\\neq" to "≠", "\\ne" to "≠",
+            "\\approx" to "≈", "\\equiv" to "≡", "\\propto" to "∝",
+            "\\rightarrow" to "→", "\\to" to "→", "\\leftarrow" to "←",
+            "\\Rightarrow" to "⇒", "\\degree" to "°", "^\\circ" to "°", "\\circ" to "°",
+            "\\%" to "%", "\\&" to "&", "\\," to " ", "\\;" to " ", "\\quad" to " "
+        )
+        for ((tex, uni) in symbols) {
+            s = s.replace(tex, uni)
+        }
+
+        // Clean simple ^{...} and _{...}
+        s = Regex("""\^\{([^{}]*)\}""").replace(s) { m ->
+            when (m.groupValues[1].trim()) {
+                "2" -> "²"
+                "3" -> "³"
+                "1" -> "¹"
+                "0" -> "⁰"
+                "-1" -> "⁻¹"
+                else -> "^${m.groupValues[1]}"
+            }
+        }
+        s = Regex("""_\{([^{}]*)\}""").replace(s) { m -> "_${m.groupValues[1]}" }
+
+        // Strip remaining Markdown bold/italic/code markers and stray braces
+        s = s.replace("**", "").replace("__", "").replace("`", "")
+            .replace("{", "").replace("}", "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return s
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun createView(
         context: Context,
