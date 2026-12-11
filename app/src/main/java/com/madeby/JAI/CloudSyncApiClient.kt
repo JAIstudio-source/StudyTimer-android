@@ -100,6 +100,16 @@ internal object CloudSyncApiClient {
         return refreshAccessToken(context, BuildConfig.SUPABASE_URL, anonKey) ?: anonKey
     }
 
+    private fun resolve401RetryToken(
+        context: Context,
+        supabaseUrl: String,
+        anonKey: String,
+        failedToken: String
+    ): String {
+        val refreshed = refreshAccessToken(context, supabaseUrl, anonKey)
+        return if (!refreshed.isNullOrBlank() && refreshed != failedToken) refreshed else anonKey
+    }
+
     fun fetchRemoteTimestampOnly(context: Context): Long? {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
@@ -116,7 +126,7 @@ internal object CloudSyncApiClient {
             var code = conn.responseCode
             if (code == 401 && authToken != anonKey) {
                 conn.disconnect()
-                authToken = anonKey
+                authToken = resolve401RetryToken(context, supabaseUrl, anonKey, authToken)
                 conn = openGetConnection(url, anonKey, authToken, timeoutMs = 6000, acceptJson = true)
                 code = conn.responseCode
             }
@@ -152,9 +162,9 @@ internal object CloudSyncApiClient {
             var code = conn.responseCode
             if (code == 401 && authToken != anonKey) {
                 conn.disconnect()
-                Log.w(TAG, "Sync GET received HTTP 401 with bearer token. Retrying with anonKey...")
-                authToken = anonKey
-                conn = openGetConnection(url, anonKey, anonKey, timeoutMs = timeoutMs, acceptJson = false)
+                Log.w(TAG, "Sync GET received HTTP 401 with bearer token. Refreshing/retrying...")
+                authToken = resolve401RetryToken(context, supabaseUrl, anonKey, authToken)
+                conn = openGetConnection(url, anonKey, authToken, timeoutMs = timeoutMs, acceptJson = false)
                 code = conn.responseCode
             }
             val responseStr = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
@@ -202,8 +212,8 @@ internal object CloudSyncApiClient {
 
         if (code == 401 && authToken != anonKey) {
             conn.disconnect()
-            Log.w(TAG, "Cloud sync POST received HTTP 401 with bearer token. Retrying with anonKey...")
-            authToken = anonKey
+            Log.w(TAG, "Cloud sync POST received HTTP 401 with bearer token. Refreshing/retrying...")
+            authToken = resolve401RetryToken(context, supabaseUrl, anonKey, authToken)
             conn = openWriteConnection(postUrl, "POST", anonKey, authToken, payloadString, preferMerge = true)
             code = conn.responseCode
         }
@@ -235,8 +245,8 @@ internal object CloudSyncApiClient {
             code = conn.responseCode
             if (code == 401 && authToken != anonKey) {
                 conn.disconnect()
-                Log.w(TAG, "Cloud sync PATCH received HTTP 401 with bearer token. Retrying with anonKey...")
-                authToken = anonKey
+                Log.w(TAG, "Cloud sync PATCH received HTTP 401 with bearer token. Refreshing/retrying...")
+                authToken = resolve401RetryToken(context, supabaseUrl, anonKey, authToken)
                 conn = openWriteConnection(patchUrl, "PATCH", anonKey, authToken, payloadString, preferMerge = false)
                 code = conn.responseCode
             }

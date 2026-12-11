@@ -18,6 +18,7 @@ object AuthManager {
     private const val KEY_TERMS_ACCEPTED_AT = "terms_accepted_at"
     private const val KEY_TERMS_ACCEPTED_EPOCH = "terms_accepted_epoch"
     private const val KEY_TERMS_VERSION = "terms_version"
+    private const val KEY_LOGIN_TIMESTAMP = "login_timestamp"
     const val CURRENT_TERMS_VERSION = "v1.0"
 
     private fun getPrefs(context: Context): SharedPreferences {
@@ -89,6 +90,7 @@ object AuthManager {
                 putString(KEY_USER_ID, actualUserId)
                 putString(KEY_LAST_ACTIVE_USER_ID, actualUserId)
             }
+            putLong(KEY_LOGIN_TIMESTAMP, System.currentTimeMillis())
             apply()
         }
         AppAnalytics.associateUser(context, actualUserId)
@@ -239,6 +241,10 @@ object AuthManager {
             // Delete local avatar
             LocalAvatarManager.deleteAvatar(context)
         } catch (_: Exception) {}
+    }
+
+    fun getLoginTimestamp(context: Context): Long {
+        return getPrefs(context).getLong(KEY_LOGIN_TIMESTAMP, 0L)
     }
 
     fun logout(context: Context, createSafetySnapshot: Boolean = true) {

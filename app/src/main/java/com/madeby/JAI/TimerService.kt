@@ -180,6 +180,7 @@ class TimerService : Service() {
                     .putString("timer_state", "IDLE")
                     .putLong("accumulatedStudy", 0L)
                     .putLong("currentBreakSeconds", 0L)
+                    .putLong("session_start_timestamp_ms", 0L)
                     .apply()
 
                 val targetDate = activeSessionDateStr?.takeIf { it.isNotBlank() }
@@ -1716,14 +1717,14 @@ class TimerService : Service() {
         android.util.Log.d("TimerService", "loadSavedState: state=$currentTimerState mode=$timerMode lectureEnabled=$lectureModeEnabled focusRemaining=$focusRemainingSecs continuousStudySecs=$continuousStudySecs")
     }
 
-    private fun saveState() {
+    private fun saveState(synchronous: Boolean = false) {
         val prefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
         val modeToSave = if (currentTimerState == TimerState.IDLE) {
             prefs.getString("timer_mode", timerMode) ?: timerMode
         } else {
             timerMode
         }
-        prefs.edit().apply {
+        val editor = prefs.edit().apply {
             putString("timerState", currentTimerState.name)
             putString("timer_mode", modeToSave)
             putLong("lastTimestamp", lastTimestamp)
@@ -1742,7 +1743,11 @@ class TimerService : Service() {
             putLong("continuous_study_secs", continuousStudySecs)
             putBoolean("is_pending_activity_confirmation", isPendingActivityConfirmation)
             putLong("activity_confirmation_prompt_time", activityConfirmationPromptTime)
-            apply()
+        }
+        if (synchronous) {
+            editor.commit()
+        } else {
+            editor.apply()
         }
     }
 
@@ -1763,12 +1768,12 @@ class TimerService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        saveState()
+        saveState(synchronous = true)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        saveState()
+        saveState(synchronous = true)
         stopBlockerMonitor()
         StudyAudioManager.stopAmbient()
         handler.removeCallbacks(timerRunnable)

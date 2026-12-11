@@ -137,7 +137,21 @@ object LocalAvatarManager {
     }
 
     private const val KEY_AVATAR_PENDING_UPLOAD = "avatar_pending_upload"
-    private val remoteAvatarCache = android.util.LruCache<String, Bitmap>(60)
+    private val remoteAvatarCache = android.util.LruCache<String, Bitmap>(100)
+
+    fun getCachedCircularBitmap(urlStr: String, targetSizePx: Int): Bitmap? {
+        if (urlStr.isBlank()) return null
+        return remoteAvatarCache.get("${urlStr}_$targetSizePx")
+    }
+
+    private fun getDiskCacheFile(context: Context, urlStr: String): File {
+        val dir = File(context.cacheDir, "avatar_cache")
+        if (!dir.exists()) dir.mkdirs()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(urlStr.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$digest.jpg")
+    }
 
     fun isAvatarPendingUpload(context: Context): Boolean {
         return context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
@@ -163,60 +177,78 @@ object LocalAvatarManager {
         val cacheKey = "${urlStr}_$targetSizePx"
         remoteAvatarCache.get(cacheKey)?.let { return it }
 
-        return try {
-            val url = java.net.URL(urlStr)
-            val conn = url.openConnection() as java.net.HttpURLConnection
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            conn.instanceFollowRedirects = true
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "StudyTimer-Android")
-            conn.setRequestProperty("Connection", "Keep-Alive")
+        val diskFile = try { getDiskCacheFile(context, urlStr) } catch (_: Exception) { null }
+        val diskBytes = if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
+            try { diskFile.readBytes() } catch (_: Exception) { null }
+        } else null
 
-            if (conn.responseCode in 200..299) {
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.isEmpty()) return null
-
-                // First decode bounds only for optimal memory footprint
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-
-                val originalSize = Math.max(options.outWidth, options.outHeight)
-                var sampleSize = 1
-                while (originalSize / (sampleSize * 2) >= targetSizePx) {
-                    sampleSize *= 2
-                }
-
-                // Decode actual sampled bitmap
-                val decodeOptions = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
-
-                val size = Math.min(rawBitmap.width, rawBitmap.height)
-                val xOffset = (rawBitmap.width - size) / 2
-                val yOffset = (rawBitmap.height - size) / 2
-                val squareBitmap = Bitmap.createBitmap(rawBitmap, xOffset, yOffset, size, size)
-                val scaledBitmap = if (size != targetSizePx) {
-                    Bitmap.createScaledBitmap(squareBitmap, targetSizePx, targetSizePx, true)
-                } else {
-                    squareBitmap
-                }
-                val output = Bitmap.createBitmap(targetSizePx, targetSizePx, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(output)
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                val rect = Rect(0, 0, targetSizePx, targetSizePx)
-                val rectF = RectF(rect)
-                canvas.drawARGB(0, 0, 0, 0)
-                canvas.drawOval(rectF, paint)
-                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-                canvas.drawBitmap(scaledBitmap, Rect(0, 0, scaledBitmap.width, scaledBitmap.height), rect, paint)
-                remoteAvatarCache.put(cacheKey, output)
-                output
-            } else {
+        val bytes: ByteArray? = diskBytes ?: run {
+            try {
+                val url = java.net.URL(urlStr)
+                val conn = url.openConnection() as java.net.HttpURLConnection
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                conn.instanceFollowRedirects = true
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("User-Agent", "StudyTimer-Android")
+                conn.setRequestProperty("Connection", "Keep-Alive")
+                if (conn.responseCode in 200..299) {
+                    val downloaded = conn.inputStream.use { it.readBytes() }
+                    if (downloaded.isNotEmpty() && diskFile != null) {
+                        try {
+                            FileOutputStream(diskFile).use { fos ->
+                                fos.write(downloaded)
+                                fos.flush()
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    downloaded
+                } else null
+            } catch (_: Exception) {
                 null
             }
+        }
+
+        if (bytes == null || bytes.isEmpty()) return null
+
+        return try {
+            // First decode bounds only for optimal memory footprint
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+
+            val originalSize = Math.max(options.outWidth, options.outHeight)
+            var sampleSize = 1
+            while (originalSize / (sampleSize * 2) >= targetSizePx) {
+                sampleSize *= 2
+            }
+
+            // Decode actual sampled bitmap
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val rawBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+
+            val size = Math.min(rawBitmap.width, rawBitmap.height)
+            val xOffset = (rawBitmap.width - size) / 2
+            val yOffset = (rawBitmap.height - size) / 2
+            val squareBitmap = Bitmap.createBitmap(rawBitmap, xOffset, yOffset, size, size)
+            val scaledBitmap = if (size != targetSizePx) {
+                Bitmap.createScaledBitmap(squareBitmap, targetSizePx, targetSizePx, true)
+            } else {
+                squareBitmap
+            }
+            val output = Bitmap.createBitmap(targetSizePx, targetSizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(output)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val rect = Rect(0, 0, targetSizePx, targetSizePx)
+            val rectF = RectF(rect)
+            canvas.drawARGB(0, 0, 0, 0)
+            canvas.drawOval(rectF, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawBitmap(scaledBitmap, Rect(0, 0, scaledBitmap.width, scaledBitmap.height), rect, paint)
+            remoteAvatarCache.put(cacheKey, output)
+            output
         } catch (_: Exception) {
             null
         }

@@ -55,7 +55,8 @@ object PyqPracticeSessionHelper {
         chapterName: String,
         questions: List<PyqBankQuestion>,
         instantFeedback: Boolean,
-        examId: String = PyqBankRepository.DEFAULT_EXAM_ID
+        examId: String = PyqBankRepository.DEFAULT_EXAM_ID,
+        chapterFile: String = ""
     ) {
         if (questions.isEmpty()) return
 
@@ -241,8 +242,27 @@ object PyqPracticeSessionHelper {
             }
         }
         handler.postDelayed(tickRunnable, 1000L)
+        fun destroyWebViewsIn(view: android.view.View) {
+            when (view) {
+                is android.webkit.WebView -> {
+                    try {
+                        view.stopLoading()
+                        view.loadUrl("about:blank")
+                        (view.parent as? android.view.ViewGroup)?.removeView(view)
+                        view.destroy()
+                    } catch (_: Exception) {}
+                }
+                is android.view.ViewGroup -> {
+                    for (i in view.childCount - 1 downTo 0) {
+                        destroyWebViewsIn(view.getChildAt(i))
+                    }
+                }
+            }
+        }
+
         dialog.setOnDismissListener {
             handler.removeCallbacks(tickRunnable)
+            destroyWebViewsIn(bodyContainer)
         }
 
         fun appendRichBlock(container: LinearLayout, raw: String, relImages: List<String>, fontSize: Int = 15) {
@@ -368,6 +388,37 @@ object PyqPracticeSessionHelper {
                 }
             }
 
+            var correctCount = 0
+            var incorrectCount = 0
+            var skippedCount = 0
+            val wrongQuestionIds = mutableListOf<String>()
+            for (idx in questions.indices) {
+                val qItem = questions[idx]
+                val isDescriptive = qItem.type.equals("descriptive", ignoreCase = true)
+                val isNumerical = qItem.type.equals("numerical", ignoreCase = true) || (!isDescriptive && qItem.opts.isEmpty())
+                val attempted = when {
+                    isDescriptive -> selectedAnswers[idx] != null
+                    isNumerical -> !enteredNumericalAnswers[idx]?.trim().isNullOrEmpty()
+                    else -> selectedAnswers[idx] != null
+                }
+                if (!attempted) {
+                    skippedCount++
+                    if (qItem.id.isNotBlank()) wrongQuestionIds.add(qItem.id)
+                } else {
+                    val isCorrect = when {
+                        isDescriptive -> selectedAnswers[idx] == 1
+                        isNumerical -> isNumericalCorrect(enteredNumericalAnswers[idx], qItem.numAns)
+                        else -> qItem.ans != null && selectedAnswers[idx] == qItem.ans
+                    }
+                    if (isCorrect) {
+                        correctCount++
+                    } else {
+                        incorrectCount++
+                        if (qItem.id.isNotBlank()) wrongQuestionIds.add(qItem.id)
+                    }
+                }
+            }
+
             val savedRecord = if (recordedLaps.isNotEmpty()) {
                 val rec = PyqSessionStore.createSessionRecord(
                     subjectId = matchedSubject?.id ?: "",
@@ -377,7 +428,13 @@ object PyqPracticeSessionHelper {
                     endedAtMs = endedAtMs,
                     totalDurationSecs = totalElapsedSecs,
                     laps = recordedLaps,
-                    customTitle = "PYQ • $chapterName"
+                    customTitle = "PYQ • $chapterName",
+                    correctCount = correctCount,
+                    incorrectCount = incorrectCount,
+                    skippedCount = skippedCount,
+                    examId = examId,
+                    chapterFile = chapterFile,
+                    wrongQuestionIds = wrongQuestionIds
                 )
                 PyqSessionStore.saveSession(host, rec)
                 rec
@@ -390,7 +447,13 @@ object PyqPracticeSessionHelper {
                     endedAtMs = endedAtMs,
                     totalDurationSecs = totalElapsedSecs,
                     laps = listOf(PyqQuestionLap(1, questionElapsedMap[0] ?: 0L)),
-                    customTitle = "PYQ • $chapterName"
+                    customTitle = "PYQ • $chapterName",
+                    correctCount = correctCount,
+                    incorrectCount = incorrectCount,
+                    skippedCount = skippedCount,
+                    examId = examId,
+                    chapterFile = chapterFile,
+                    wrongQuestionIds = wrongQuestionIds
                 )
             }
 
@@ -413,6 +476,7 @@ object PyqPracticeSessionHelper {
 
         fun renderQuestion() {
             renderGeneration++
+            destroyWebViewsIn(bodyContainer)
             bodyContainer.removeAllViews()
             scroll.scrollTo(0, 0)
 
@@ -473,8 +537,45 @@ object PyqPracticeSessionHelper {
                     text = "  •  ${q.subtopic}"
                     textSize = 12f
                     setTextColor(subColor)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+            } else {
+                metaRow.addView(View(host).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
                 })
             }
+            metaRow.addView(TextView(host).apply {
+                text = "Report"
+                textSize = 11f
+                typeface = theme.getAppTypeface(isBold = true)
+                setTextColor(subColor)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(if (isDark) 0xFF1E2230.toInt() else 0xFFF1F5F9.toInt())
+                    setStroke(dp(1), strokeColor)
+                }
+                setPaddingRelative(dp(8), dp(3), dp(8), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginStart = dp(8)
+                }
+                isClickable = true
+                isFocusable = true
+                PyqUiPolish.attachPressScale(this)
+                setOnClickListener {
+                    PyqQuestionReportHelper.showReportDialog(
+                        host = host,
+                        examId = examId,
+                        subjectName = subjectName,
+                        chapterName = chapterName,
+                        question = q
+                    )
+                }
+            })
             qCard.addView(metaRow)
             appendRichBlock(qCard, q.q, q.qImgs, 15)
             bodyContainer.addView(qCard)

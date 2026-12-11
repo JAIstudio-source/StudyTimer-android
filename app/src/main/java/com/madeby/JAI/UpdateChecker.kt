@@ -74,13 +74,15 @@ object UpdateChecker {
         }
     }
 
-    suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) {
-        runCatching { fetch() }.getOrNull()
+    suspend fun check(context: Context? = null): UpdateInfo? = withContext(Dispatchers.IO) {
+        val userId = context?.let { AuthManager.getUserId(it)?.trim()?.takeIf { id -> id.isNotBlank() } }
+        runCatching { fetch(userId) }.getOrNull()
     }
 
-    fun check(@Suppress("UNUSED_PARAMETER") context: Context, onResult: (UpdateInfo?) -> Unit) {
+    fun check(context: Context, onResult: (UpdateInfo?) -> Unit) {
         CoroutineScope(Dispatchers.IO).launch {
-            val result = runCatching { fetch() }.getOrNull()
+            val userId = AuthManager.getUserId(context)?.trim()?.takeIf { it.isNotBlank() }
+            val result = runCatching { fetch(userId) }.getOrNull()
             withContext(Dispatchers.Main) {
                 onResult(result)
             }
@@ -139,7 +141,7 @@ object UpdateChecker {
         }.getOrNull()
     }
 
-    private fun fetch(): UpdateInfo? {
+    private fun fetch(userId: String? = null): UpdateInfo? {
         val connection = URL(MANIFEST_URL).openConnection() as HttpURLConnection
         connection.connectTimeout = 10000
         connection.readTimeout = 10000
@@ -155,23 +157,40 @@ object UpdateChecker {
             connection.disconnect()
         }
 
-        // If manifest did not have an active broadcast, check Supabase real-time broadcast channel
-        if (info != null && info.broadcast == null) {
-            val sbBroadcast = fetchActiveSupabaseBroadcast()
-            if (sbBroadcast != null) {
-                info = info.copy(broadcast = sbBroadcast)
-            }
+        // Targeted user broadcast takes precedence over manifest/global broadcasts
+        val sbBroadcast = fetchActiveSupabaseBroadcast(userId)
+        if (info != null && sbBroadcast != null && (info.broadcast == null || !userId.isNullOrBlank())) {
+            info = info.copy(broadcast = sbBroadcast)
         }
         return info
     }
 
-    fun fetchActiveSupabaseBroadcast(): BroadcastMessage? {
+    fun fetchActiveSupabaseBroadcast(userId: String? = null): BroadcastMessage? {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
         if (supabaseUrl.isBlank() || anonKey.isBlank()) return null
+
+        // 1. Check individual user-targeted broadcast first
+        if (!userId.isNullOrBlank()) {
+            val encodedId = java.net.URLEncoder.encode(userId, "UTF-8")
+            val targeted = querySupabaseBroadcast(
+                "$supabaseUrl/rest/v1/app_broadcasts?is_active=eq.true&target_user_id=eq.$encodedId&order=created_at.desc&limit=1",
+                anonKey
+            )
+            if (targeted != null) return targeted
+        }
+
+        // 2. Fallback to global broadcast (target_user_id is null)
+        return querySupabaseBroadcast(
+            "$supabaseUrl/rest/v1/app_broadcasts?is_active=eq.true&target_user_id=is.null&order=created_at.desc&limit=1",
+            anonKey
+        )
+    }
+
+    private fun querySupabaseBroadcast(endpoint: String, anonKey: String): BroadcastMessage? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = URL("$supabaseUrl/rest/v1/app_broadcasts?is_active=eq.true&order=created_at.desc&limit=1").openConnection() as HttpURLConnection
+            conn = URL(endpoint).openConnection() as HttpURLConnection
             conn.connectTimeout = 5000
             conn.readTimeout = 5000
             conn.requestMethod = "GET"

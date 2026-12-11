@@ -23,9 +23,22 @@ data class PyqSessionRecord(
     val endedAtMs: Long,
     val dateStr: String,
     val totalDurationSecs: Long,
-    val laps: List<PyqQuestionLap>
+    val laps: List<PyqQuestionLap>,
+    val correctCount: Int = -1,
+    val incorrectCount: Int = 0,
+    val skippedCount: Int = 0,
+    val examId: String = "",
+    val chapterFile: String = "",
+    val wrongQuestionIds: List<String> = emptyList()
 ) {
     val questionCount: Int get() = laps.size
+
+    val hasScoreData: Boolean get() = correctCount >= 0
+
+    val attemptedCount: Int get() = (correctCount.coerceAtLeast(0)) + incorrectCount.coerceAtLeast(0)
+
+    val accuracyPercent: Int
+        get() = if (attemptedCount > 0) ((correctCount * 100.0) / attemptedCount).toInt() else 0
 
     val avgSecsPerQuestion: Long
         get() = if (laps.isEmpty()) 0L else (laps.sumOf { it.durationSecs } / laps.size)
@@ -118,7 +131,13 @@ object PyqSessionStore {
         endedAtMs: Long,
         totalDurationSecs: Long,
         laps: List<PyqQuestionLap>,
-        customTitle: String? = null
+        customTitle: String? = null,
+        correctCount: Int = -1,
+        incorrectCount: Int = 0,
+        skippedCount: Int = 0,
+        examId: String = "",
+        chapterFile: String = "",
+        wrongQuestionIds: List<String> = emptyList()
     ): PyqSessionRecord {
         val safeStart = if (startedAtMs > 0L) startedAtMs else endedAtMs - (totalDurationSecs * 1000L)
         val dateStr = dateFmt.format(Date(endedAtMs))
@@ -134,7 +153,13 @@ object PyqSessionStore {
             endedAtMs = endedAtMs,
             dateStr = dateStr,
             totalDurationSecs = totalDurationSecs.coerceAtLeast(laps.sumOf { it.durationSecs }),
-            laps = laps
+            laps = laps,
+            correctCount = correctCount,
+            incorrectCount = incorrectCount,
+            skippedCount = skippedCount,
+            examId = examId,
+            chapterFile = chapterFile,
+            wrongQuestionIds = wrongQuestionIds
         )
     }
 
@@ -179,6 +204,14 @@ object PyqSessionStore {
                         )
                     )
                 }
+                val wrongIdsArr = obj.optJSONArray("wrongQuestionIds")
+                val wrongIds = mutableListOf<String>()
+                if (wrongIdsArr != null) {
+                    for (k in 0 until wrongIdsArr.length()) {
+                        val qid = wrongIdsArr.optString(k, "").trim()
+                        if (qid.isNotEmpty()) wrongIds.add(qid)
+                    }
+                }
                 out.add(
                     PyqSessionRecord(
                         id = obj.optString("id", UUID.randomUUID().toString()),
@@ -190,7 +223,13 @@ object PyqSessionStore {
                         endedAtMs = obj.optLong("endedAtMs", 0L),
                         dateStr = obj.optString("dateStr", ""),
                         totalDurationSecs = obj.optLong("totalDurationSecs", 0L).coerceAtLeast(0L),
-                        laps = laps
+                        laps = laps,
+                        correctCount = obj.optInt("correctCount", -1),
+                        incorrectCount = obj.optInt("incorrectCount", 0),
+                        skippedCount = obj.optInt("skippedCount", 0),
+                        examId = obj.optString("examId", ""),
+                        chapterFile = obj.optString("chapterFile", ""),
+                        wrongQuestionIds = wrongIds
                     )
                 )
             }
@@ -220,6 +259,16 @@ object PyqSessionStore {
                 put("dateStr", s.dateStr)
                 put("totalDurationSecs", s.totalDurationSecs)
                 put("laps", lapsArr)
+                if (s.correctCount >= 0) {
+                    put("correctCount", s.correctCount)
+                    put("incorrectCount", s.incorrectCount)
+                    put("skippedCount", s.skippedCount)
+                }
+                if (s.examId.isNotEmpty()) put("examId", s.examId)
+                if (s.chapterFile.isNotEmpty()) put("chapterFile", s.chapterFile)
+                if (s.wrongQuestionIds.isNotEmpty()) {
+                    put("wrongQuestionIds", JSONArray(s.wrongQuestionIds))
+                }
             })
         }
         return arr.toString()

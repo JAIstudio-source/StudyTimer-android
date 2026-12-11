@@ -1,6 +1,5 @@
 package com.madeby.JAI
 
-import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -10,7 +9,6 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -49,9 +47,13 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
         val draftBio = ProfileManager.getDraftBio(host)
         val draftExam = ProfileManager.getDraftExam(host)
         var selectedExam = draftExam ?: currentProfile.targetExam.ifBlank { "Self-Study" }
+        val hasActiveDraft = draftName != null || draftBio != null || draftExam != null
 
         var editNameFieldRef: EditText? = null
         var editBioFieldRef: EditText? = null
+        var editProfileBtnRef: Button? = null
+        var editDetailsLabelRef: View? = null
+        var editDetailsCardRef: View? = null
 
         layout.addView(ui.createSectionLabel("PUBLIC IDENTITY"))
         val identityCard = ui.createSettingsCard()
@@ -149,31 +151,31 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
             gravity = Gravity.CENTER
         })
 
-        identityContent.addView(TextView(host).apply {
-            text = userEmail
-            setTextColor(themeCoordinator.textColor)
-            alpha = 0.60f
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(2), 0, dp(10))
-        })
+        if (isGoogleAuth && userEmail.isNotBlank()) {
+            identityContent.addView(TextView(host).apply {
+                text = userEmail
+                setTextColor(themeCoordinator.textColor)
+                alpha = 0.55f
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
 
+        val trackLabel = currentProfile.targetExam.ifBlank { "Self-Study" }
         identityContent.addView(TextView(host).apply {
-            text = if (isGoogleAuth) "Google Account" else "Guest Session"
-            setTextColor(if (isGoogleAuth) Color.parseColor("#10B981") else Color.parseColor("#F59E0B"))
+            text = trackLabel
+            setTextColor(themeCoordinator.primaryColor)
             textSize = 12f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            background = themeCoordinator.createGlassChip(
-                tintedColor(if (isGoogleAuth) Color.parseColor("#10B981") else Color.parseColor("#F59E0B"), 30),
-                12f
-            )
+            background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.primaryColor, 24), 12f)
             setPadding(dp(12), dp(5), dp(12), dp(5))
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, 0, 0, if (currentProfile.bio.isNotBlank()) dp(12) else 0)
+                setMargins(0, dp(10), 0, 0)
             }
         })
 
@@ -181,19 +183,37 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
             identityContent.addView(TextView(host).apply {
                 text = "\u201C${currentProfile.bio}\u201D"
                 setTextColor(themeCoordinator.textColor)
-                alpha = 0.75f
-                textSize = 12.5f
+                alpha = 0.78f
+                textSize = 13f
                 typeface = Typeface.create("sans-serif-medium", Typeface.ITALIC)
                 gravity = Gravity.CENTER
-                background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 18), 10f)
-                setPadding(dp(14), dp(7), dp(14), dp(7))
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    setMargins(dp(12), 0, dp(12), 0)
-                }
+                setPadding(dp(16), dp(10), dp(16), 0)
             })
+        }
+
+        if (isGoogleAuth) {
+            val editProfileBtn = Button(host).apply {
+                text = "Edit Profile"
+                setTextColor(Color.WHITE)
+                textSize = 13.5f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                background = themeCoordinator.createButtonBackground(themeCoordinator.primaryColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(44)
+                ).apply {
+                    setMargins(0, dp(16), 0, 0)
+                }
+                visibility = if (hasActiveDraft) View.GONE else View.VISIBLE
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    it.visibility = View.GONE
+                    editDetailsLabelRef?.visibility = View.VISIBLE
+                    editDetailsCardRef?.visibility = View.VISIBLE
+                }
+            }
+            editProfileBtnRef = editProfileBtn
+            identityContent.addView(editProfileBtn)
         }
 
         identityCard.addView(identityContent)
@@ -241,152 +261,16 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
             })
             layout.addView(signInCard)
         } else {
-            if (currentProfile.moderationStatus == ModerationStatus.REJECTED && !ProfileManager.isRejectionAcknowledged(host)) {
-                val rejectedCard = LinearLayout(host).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = themeCoordinator.createGlassChip(tintedColor(Color.parseColor("#EF4444"), 35), 14f)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        setMargins(0, dp(12), 0, 0)
-                    }
-                }
-                val bannerHeader = LinearLayout(host).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                bannerHeader.addView(TextView(host).apply {
-                    text = "\uD83D\uDEE1\uFE0F Profile Edit Rejected"
-                    setTextColor(Color.parseColor("#EF4444"))
-                    textSize = 13.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                bannerHeader.addView(TextView(host).apply {
-                    text = "Dismiss \u2715"
-                    setTextColor(Color.parseColor("#EF4444"))
-                    textSize = 11.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    background = themeCoordinator.createGlassChip(tintedColor(Color.parseColor("#EF4444"), 45), 10f)
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        ProfileManager.acknowledgeRejection(host)
-                        rejectedCard.visibility = View.GONE
-                    }
-                })
-                rejectedCard.addView(bannerHeader)
-
-                val bannerMsg = currentProfile.rejectionReason
-                    ?: "Your previous requested name was not approved by moderators. Your profile has been reset to safe defaults. You can choose a new display name below."
-                rejectedCard.addView(TextView(host).apply {
-                    text = bannerMsg
-                    setTextColor(themeCoordinator.textColor)
-                    alpha = 0.85f
-                    textSize = 12f
-                    setPadding(0, dp(4), 0, 0)
-                })
-                layout.addView(rejectedCard)
+            if (currentProfile.moderationStatus == ModerationStatus.REJECTED) {
                 ProfileManager.acknowledgeRejection(host)
             } else if (currentProfile.moderationStatus == ModerationStatus.PENDING_APPROVAL) {
-                val pendingCard = LinearLayout(host).apply {
-                    orientation = LinearLayout.VERTICAL
-                    background = themeCoordinator.createGlassChip(tintedColor(Color.parseColor("#F59E0B"), 35), 14f)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        setMargins(0, dp(12), 0, 0)
-                    }
-                }
-                val reqName = currentProfile.pendingDisplayName
-                val hasNameReview = !reqName.isNullOrBlank() && reqName != currentProfile.displayName
-                val bannerTitle = if (hasNameReview) "\u23F3 Display Name Pending Approval" else "\u23F3 Profile Edit Under Review"
-                val bannerMsg = if (hasNameReview) {
-                    "Your requested name \"$reqName\" is being reviewed by moderators. Public leaderboards will display \"${currentProfile.displayName}\" until approved."
-                } else {
-                    "Your profile changes are being reviewed by moderators. Public leaderboards will show your currently approved details until reviewed."
-                }
-                pendingCard.addView(TextView(host).apply {
-                    text = bannerTitle
-                    setTextColor(Color.parseColor("#F59E0B"))
-                    textSize = 13.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                })
-                pendingCard.addView(TextView(host).apply {
-                    text = bannerMsg
-                    setTextColor(themeCoordinator.textColor)
-                    alpha = 0.80f
-                    textSize = 12f
-                    setPadding(0, dp(4), 0, dp(6))
-                })
-
-                val pendingBtnRow = LinearLayout(host).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.END
-                }
-
-                pendingBtnRow.addView(TextView(host).apply {
-                    text = "Refresh Status ⟳"
-                    setTextColor(Color.parseColor("#F59E0B"))
-                    textSize = 11.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    background = themeCoordinator.createGlassChip(tintedColor(Color.parseColor("#F59E0B"), 45), 10f)
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        setMargins(0, 0, dp(8), 0)
-                    }
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        host.lifecycleScope.launch(Dispatchers.IO) {
-                            val updated = ProfileSyncService.refreshProfileStatus(host)
-                            if (updated.moderationStatus == ModerationStatus.REJECTED) {
-                                ProfileManager.acknowledgeRejection(host)
-                            }
-                            withContext(Dispatchers.Main) {
-                                if (!host.isFinishing && !host.isDestroyed) {
-                                    host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
-                                    host.navigateToPanel(AppPanel.SETTINGS)
-                                }
-                            }
-                        }
-                    }
-                })
-
-                pendingBtnRow.addView(TextView(host).apply {
-                    text = "Cancel Request ✕"
-                    setTextColor(Color.parseColor("#EF4444"))
-                    textSize = 11.5f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                    background = themeCoordinator.createGlassChip(tintedColor(Color.parseColor("#EF4444"), 45), 10f)
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        ProfileManager.cancelPendingApproval(host)
-                        host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
-                        host.navigateToPanel(AppPanel.SETTINGS)
-                    }
-                })
-                pendingCard.addView(pendingBtnRow)
-                layout.addView(pendingCard)
-
                 host.lifecycleScope.launch(Dispatchers.IO) {
                     val updated = ProfileSyncService.refreshProfileStatus(host)
                     if (updated.moderationStatus != ModerationStatus.PENDING_APPROVAL) {
                         if (updated.moderationStatus == ModerationStatus.REJECTED) {
                             ProfileManager.acknowledgeRejection(host)
+                        } else if (updated.moderationStatus == ModerationStatus.APPROVED) {
+                            CloudSyncManager.syncDataToCloud(host, force = true)
                         }
                         withContext(Dispatchers.Main) {
                             if (!host.isFinishing && !host.isDestroyed) {
@@ -400,8 +284,15 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
                 }
             }
 
-            layout.addView(ui.createSectionLabel("EDIT DETAILS"))
-            val editDetailsCard = ui.createSettingsCard()
+            val editDetailsLabel = ui.createSectionLabel("EDIT DETAILS").apply {
+                visibility = if (hasActiveDraft) View.VISIBLE else View.GONE
+            }
+            editDetailsLabelRef = editDetailsLabel
+            layout.addView(editDetailsLabel)
+            val editDetailsCard = ui.createSettingsCard().apply {
+                visibility = if (hasActiveDraft) View.VISIBLE else View.GONE
+            }
+            editDetailsCardRef = editDetailsCard
             val editContent = LinearLayout(host).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(18), dp(18), dp(18), dp(18))
@@ -751,7 +642,9 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
                     ProfileManager.clearDraftForm(host)
                     editNameField.setText(existingRealName)
                     editBioField.setText(currentProfile.bio)
-                    AppToast.show(host, "Changes cancelled.")
+                    editDetailsLabelRef?.visibility = View.GONE
+                    editDetailsCardRef?.visibility = View.GONE
+                    editProfileBtnRef?.visibility = View.VISIBLE
                 }
             })
 
@@ -783,164 +676,75 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
                         return@setOnClickListener
                     }
 
-                    val parentSaveBtn = this@apply
-                    val confirmDialog = Dialog(host)
-                    confirmDialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-
-                    val dialogRoot = LinearLayout(host).apply {
-                        orientation = LinearLayout.VERTICAL
-                        background = themeCoordinator.createDialogBackground(26f)
-                        setPadding(dp(22), dp(22), dp(22), dp(20))
+                    if (inputBio.isNotBlank() && ProfanityFilter.hasProfanity(inputBio)) {
+                        DialogFactory.showInfoDialog(
+                            context = host,
+                            themeCoordinator = themeCoordinator,
+                            title = "Inappropriate Motto",
+                            message = "Motto contains inappropriate or prohibited words."
+                        )
+                        return@setOnClickListener
                     }
 
-                    dialogRoot.addView(TextView(host).apply {
-                        text = "\uD83D\uDEE1\uFE0F Profile Verification"
-                        setTextColor(themeCoordinator.textColor)
-                        textSize = 17.5f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setPadding(0, 0, 0, dp(4))
-                    })
+                    val saveBtn = this@apply
+                    saveBtn.isEnabled = false
+                    saveBtn.text = "Saving..."
 
-                    dialogRoot.addView(TextView(host).apply {
-                        text = "Submit details to moderators for live leaderboard"
-                        setTextColor(themeCoordinator.textColor)
-                        alpha = 0.65f
-                        textSize = 12.5f
-                        setPadding(0, 0, 0, dp(14))
-                    })
+                    host.lifecycleScope.launch(Dispatchers.Main) {
+                        val result = ProfileSyncService.submitProfile(
+                            context = host,
+                            displayName = inputName,
+                            bio = inputBio,
+                            targetExam = selectedExam,
+                            dailyGoalMinutes = currentProfile.dailyGoalMinutes,
+                            avatarPresetId = "",
+                            avatarUrl = currentProfile.avatarUrl
+                        )
 
-                    val previewBox = LinearLayout(host).apply {
-                        orientation = LinearLayout.VERTICAL
-                        background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 22), 14f)
-                        setPadding(dp(14), dp(12), dp(14), dp(12))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT
-                        ).apply {
-                            setMargins(0, 0, 0, dp(14))
-                        }
-                    }
+                        if (host.isFinishing || host.isDestroyed) return@launch
 
-                    previewBox.addView(TextView(host).apply {
-                        text = "Display Name: $inputName"
-                        setTextColor(themeCoordinator.textColor)
-                        textSize = 13f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        setPadding(0, 0, 0, dp(4))
-                    })
+                        saveBtn.isEnabled = true
+                        saveBtn.text = "Save Changes"
 
-                    previewBox.addView(TextView(host).apply {
-                        text = "Focus Track: $selectedExam"
-                        setTextColor(themeCoordinator.textColor)
-                        alpha = 0.85f
-                        textSize = 12f
-                        setPadding(0, 0, 0, dp(4))
-                    })
-
-                    if (inputBio.isNotBlank()) {
-                        previewBox.addView(TextView(host).apply {
-                            text = "Motto: \"$inputBio\""
-                            setTextColor(themeCoordinator.textColor)
-                            alpha = 0.85f
-                            textSize = 12f
-                        })
-                    }
-                    dialogRoot.addView(previewBox)
-
-                    dialogRoot.addView(TextView(host).apply {
-                        text = "Your profile changes will be checked to maintain a safe, spam-free study community."
-                        setTextColor(themeCoordinator.textColor)
-                        alpha = 0.65f
-                        textSize = 11.5f
-                        setPadding(0, 0, 0, dp(18))
-                    })
-
-                    val btnRow = LinearLayout(host).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.END
-                    }
-
-                    btnRow.addView(Button(host).apply {
-                        text = "Edit Details"
-                        setTextColor(tintedColor(themeCoordinator.textColor, 180))
-                        textSize = 12f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        background = themeCoordinator.createGlassChip(tintedColor(themeCoordinator.textColor, 25), 12f)
-                        setPadding(dp(14), dp(8), dp(14), dp(8))
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)).apply {
-                            setMargins(0, 0, dp(10), 0)
-                        }
-                        setOnClickListener { confirmDialog.dismiss() }
-                    })
-
-                    btnRow.addView(Button(host).apply {
-                        text = "\u2713 Submit Profile"
-                        setTextColor(Color.WHITE)
-                        textSize = 12.5f
-                        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(12).toFloat()
-                            setColor(Color.parseColor("#10B981"))
-                        }
-                        setPadding(dp(18), dp(8), dp(18), dp(8))
-                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(42))
-                        setOnClickListener {
-                            confirmDialog.dismiss()
-                            parentSaveBtn.isEnabled = false
-                            parentSaveBtn.text = "Submitting..."
-
-                            host.lifecycleScope.launch(Dispatchers.Main) {
-                                val result = ProfileSyncService.submitProfile(
-                                    context = host,
-                                    displayName = inputName,
-                                    bio = inputBio,
-                                    targetExam = selectedExam,
-                                    dailyGoalMinutes = currentProfile.dailyGoalMinutes,
-                                    avatarPresetId = "",
-                                    avatarUrl = currentProfile.avatarUrl
-                                )
-
-                                if (host.isFinishing || host.isDestroyed) return@launch
-
-                                parentSaveBtn.isEnabled = true
-                                parentSaveBtn.text = "Save Changes"
-
-                                when (result) {
-                                    is ProfileSyncService.SubmissionResult.Success -> {
-                                        ProfileManager.clearDraftForm(host)
-                                        AppToast.show(host, result.message, Toast.LENGTH_LONG)
-                                        host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
-                                        host.navigateToPanel(AppPanel.SETTINGS)
-                                    }
-                                    is ProfileSyncService.SubmissionResult.RejectedLocally -> {
-                                        DialogFactory.showInfoDialog(
-                                            context = host,
-                                            themeCoordinator = themeCoordinator,
-                                            title = "Name Not Allowed",
-                                            message = result.reason
-                                        )
-                                    }
-                                    is ProfileSyncService.SubmissionResult.NetworkError -> {
-                                        AppToast.show(host, result.message, Toast.LENGTH_LONG)
-                                        host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
-                                        host.navigateToPanel(AppPanel.SETTINGS)
+                        when (result) {
+                            is ProfileSyncService.SubmissionResult.Success -> {
+                                ProfileManager.clearDraftForm(host)
+                                AppToast.show(host, result.message, Toast.LENGTH_SHORT)
+                                host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
+                                host.navigateToPanel(AppPanel.SETTINGS)
+                                if (ProfileManager.getProfile(host).moderationStatus == ModerationStatus.PENDING_APPROVAL) {
+                                    host.lifecycleScope.launch(Dispatchers.IO) {
+                                        ProfileSyncService.awaitModerationResult(host) {
+                                            withContext(Dispatchers.Main) {
+                                                if (!host.isFinishing && !host.isDestroyed) {
+                                                    host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
+                                                    if (host.currentPanel == AppPanel.SETTINGS) {
+                                                        host.refreshSettingsPanelPreservingScroll()
+                                                    } else if (host.currentPanel == AppPanel.COMMUNITY || host.currentPanel == AppPanel.LEADERBOARD) {
+                                                        host.buildCurrentPanel()
+                                                    }
+                                                    host.showPendingProfileRejectionNoticeIfAny()
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            is ProfileSyncService.SubmissionResult.RejectedLocally -> {
+                                DialogFactory.showInfoDialog(
+                                    context = host,
+                                    themeCoordinator = themeCoordinator,
+                                    title = "Name Not Allowed",
+                                    message = result.reason
+                                )
+                            }
+                            is ProfileSyncService.SubmissionResult.NetworkError -> {
+                                AppToast.show(host, result.message, Toast.LENGTH_LONG)
+                                host.tabPageCache.remove(host.settingsTabKey(AppSettingsTab.PROFILE))
+                                host.navigateToPanel(AppPanel.SETTINGS)
+                            }
                         }
-                    })
-                    dialogRoot.addView(btnRow)
-
-                    confirmDialog.setContentView(dialogRoot)
-                    confirmDialog.window?.apply {
-                        setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-                        setGravity(Gravity.CENTER)
-                        setLayout(
-                            (host.resources.displayMetrics.widthPixels * 0.90f).toInt(),
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        )
                     }
-                    confirmDialog.show()
                 }
             })
             editContent.addView(btnActionRow)

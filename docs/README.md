@@ -4,3 +4,4 @@ This directory contains store listing documentation and privacy policies for Goo
 
 - `PLAY_STORE_DATA_SAFETY.md`: Complete Google Play Console Data Safety questionnaire answers and disclosures.
 - `PRIVACY_POLICY.md`: Full privacy policy documentation for the StudyTimer mobile application and offline storage.
+- `COMMUNITY_GUIDELINES.md`: Community guidelines for display names, mottos, profile photos, subject names, and leaderboard fair play.

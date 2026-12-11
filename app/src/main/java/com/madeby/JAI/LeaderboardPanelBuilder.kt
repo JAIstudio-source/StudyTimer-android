@@ -65,6 +65,21 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
 
         hasPlayedPodiumEntrance = false
         host.recalculateStreak()
+
+        if (RemoteConfigManager.isLeaderboardDisabled(host)) {
+            val notice = TextView(host).apply {
+                text = "Leaderboard is temporarily paused for maintenance."
+                textSize = 14f
+                gravity = Gravity.CENTER
+                alpha = 0.75f
+                setTextColor(host.themeCoordinator.textColor)
+                setPadding(dp(24), dp(64), dp(24), dp(24))
+            }
+            root.addView(notice)
+            target.addView(root)
+            return
+        }
+
         val cached = LeaderboardManager.getCachedEntries(selectedPeriod)
         if (cached != null && cached.isNotEmpty()) {
             currentEntries = cached
@@ -553,6 +568,7 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
         container.addView(baseTextView)
 
         if (rawAvatar.startsWith("http://") || rawAvatar.startsWith("https://")) {
+            val cachedBitmap = LocalAvatarManager.getCachedCircularBitmap(rawAvatar, sizePx)
             val imageView = ImageView(host).apply {
                 layoutParams = FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER)
                 background = GradientDrawable().apply {
@@ -560,17 +576,27 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
                     setColor(Color.TRANSPARENT)
                     setStroke(dp(1), accentColor)
                 }
-                visibility = View.GONE
+                if (cachedBitmap != null) {
+                    setImageBitmap(cachedBitmap)
+                    visibility = View.VISIBLE
+                } else {
+                    visibility = View.GONE
+                }
+            }
+            if (cachedBitmap != null) {
+                baseTextView.visibility = View.GONE
             }
             container.addView(imageView)
 
-            CoroutineScope(Dispatchers.IO).launch {
-                val bitmap = LocalAvatarManager.getCircularBitmapFromUrl(host, rawAvatar, sizePx)
-                if (bitmap != null) {
-                    withContext(Dispatchers.Main) {
-                        imageView.setImageBitmap(bitmap)
-                        imageView.visibility = View.VISIBLE
-                        baseTextView.visibility = View.GONE
+            if (cachedBitmap == null) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    val bitmap = LocalAvatarManager.getCircularBitmapFromUrl(host, rawAvatar, sizePx)
+                    if (bitmap != null) {
+                        withContext(Dispatchers.Main) {
+                            imageView.setImageBitmap(bitmap)
+                            imageView.visibility = View.VISIBLE
+                            baseTextView.visibility = View.GONE
+                        }
                     }
                 }
             }

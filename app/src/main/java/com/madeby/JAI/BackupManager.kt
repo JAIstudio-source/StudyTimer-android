@@ -381,6 +381,29 @@ class BackupManager(private val context: Context) {
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
                 val jsonString = BufferedReader(InputStreamReader(inputStream)).readText()
                 val importedJsonObject = JSONObject(jsonString)
+
+                val knownKeys = listOf(
+                    "version", "backup_created_at", "last_modified_timestamp", "last_data_modified_timestamp",
+                    "timeline_data", "subject_tags_data", "daily_goal_minutes", "timer_mode"
+                )
+                var hasKnownKey = knownKeys.any { importedJsonObject.has(it) }
+                if (!hasKnownKey) {
+                    val keysIter = importedJsonObject.keys()
+                    while (keysIter.hasNext()) {
+                        val k = keysIter.next()
+                        if (k.endsWith("_focus_total") || k.endsWith("_break_total")) {
+                            hasKnownKey = true
+                            break
+                        }
+                    }
+                }
+                if (!hasKnownKey) {
+                    Log.w(TAG, "Rejected invalid backup JSON (no recognizable StudyTimer keys)")
+                    return false
+                }
+
+                createPreAuthSafetySnapshot("pre_import")
+
                 val editor = sharedPrefs.edit()
                 editor.clear()
                 sanitizeAndBuildPreferences(importedJsonObject, editor)
@@ -693,14 +716,24 @@ class BackupManager(private val context: Context) {
             }
 
             if (subjectJsonObj != null) {
-                val importedDur = subjectJsonObj.optString("subject_daily_durations_json", "")
-                if (importedDur.isNotBlank() && importedDur != "{}") {
-                    val localDur = subPrefs.getString("subject_daily_durations_json", "{}") ?: "{}"
-                    val mergedDur = CloudSyncMergeEngine.mergeNestedMaxLongMaps(localDur, importedDur) { e ->
-                        Log.w(TAG, "Failed to merge subject_daily_durations_json from backup", e)
-                    }
-                    if (mergedDur != null) {
-                        subEditor.putString("subject_daily_durations_json", mergedDur)
+                val durationMapKeys = listOf(
+                    "subject_durations_json",
+                    "daily_subject_durations_json",
+                    "subject_break_durations_json",
+                    "daily_subject_break_durations_json",
+                    "daily_subtopic_durations_json",
+                    "subject_subtopic_study_time_json"
+                )
+                for (durKey in durationMapKeys) {
+                    val importedDur = subjectJsonObj.optString(durKey, "")
+                    if (importedDur.isNotBlank() && importedDur != "{}") {
+                        val localDur = subPrefs.getString(durKey, "{}") ?: "{}"
+                        val mergedDur = CloudSyncMergeEngine.mergeMixedDurationMaps(localDur, importedDur) { e ->
+                            Log.w(TAG, "Failed to merge $durKey from backup", e)
+                        }
+                        if (mergedDur != null) {
+                            subEditor.putString(durKey, mergedDur)
+                        }
                     }
                 }
 
@@ -725,10 +758,16 @@ class BackupManager(private val context: Context) {
                     subEditor.putStringSet("hidden_subjects_set", localHidden)
                 }
 
+                val handledKeys = durationMapKeys.toSet() + setOf(
+                    "custom_subjects_json",
+                    "subject_daily_durations_json",
+                    "hidden_subjects_set",
+                    "subjects_seeded_by_onboarding"
+                )
                 val subKeys = subjectJsonObj.keys()
                 while (subKeys.hasNext()) {
                     val k = subKeys.next()
-                    if (k in setOf("custom_subjects_json", "subject_daily_durations_json", "hidden_subjects_set", "subjects_seeded_by_onboarding")) continue
+                    if (k in handledKeys) continue
                     if (!subPrefs.contains(k)) {
                         when (val v = subjectJsonObj.get(k)) {
                             is Boolean -> subEditor.putBoolean(k, v)

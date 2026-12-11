@@ -345,6 +345,23 @@ internal class LeaderboardDialogsHelper(
         }
         dialogRoot.addView(closeBtn)
 
+        if (!isCurrent && entry.userId.isNotBlank()) {
+            dialogRoot.addView(TextView(host).apply {
+                text = "Report User"
+                textSize = 12f
+                alpha = 0.65f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#EF4444"))
+                setPadding(dp(8), dp(10), dp(8), dp(2))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    showReportReasonDialog(entry)
+                }
+            })
+        }
+
         dialog.setContentView(dialogRoot)
         dialog.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -355,6 +372,32 @@ internal class LeaderboardDialogsHelper(
             )
         }
         dialog.show()
+    }
+
+    private fun showReportReasonDialog(entry: LeaderboardEntry) {
+        val reasons = arrayOf("Inappropriate Name", "Inappropriate Photo", "Cheating / Fake Hours", "Spam / Harassment")
+        android.app.AlertDialog.Builder(host)
+            .setTitle("Report ${entry.userName}")
+            .setItems(reasons) { _, which ->
+                val chosen = reasons[which]
+                CoroutineScope(Dispatchers.IO).launch {
+                    val ok = UserReportHelper.submitReport(
+                        context = host,
+                        reportedUserId = entry.userId,
+                        reportedName = entry.userName,
+                        contextLabel = "leaderboard",
+                        reason = chosen
+                    )
+                    withContext(Dispatchers.Main) {
+                        AppToast.show(
+                            host,
+                            if (ok) "Report submitted. Thank you." else "Could not submit report. Try again later."
+                        )
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     fun showComparisonDialog(

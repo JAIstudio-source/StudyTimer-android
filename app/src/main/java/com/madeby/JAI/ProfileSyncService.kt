@@ -3,21 +3,17 @@ package com.madeby.JAI
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
-import java.io.OutputStream
-import java.io.OutputStreamWriter
-import java.io.PrintWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
 object ProfileSyncService {
     private const val TAG = "ProfileSyncService"
-    private val TELEGRAM_BOT_TOKEN get() = BuildConfig.TELEGRAM_BOT_TOKEN
-    private val TELEGRAM_CHAT_ID get() = BuildConfig.TELEGRAM_CHAT_ID
 
     sealed class SubmissionResult {
         data class Success(val isAutoApproved: Boolean, val message: String) : SubmissionResult()
@@ -25,6 +21,7 @@ object ProfileSyncService {
         data class NetworkError(val message: String) : SubmissionResult()
     }
 
+    @Volatile
     private var lastSubmitTimestamp = 0L
     private const val SUBMIT_COOLDOWN_MS = 15_000L
 
@@ -44,24 +41,35 @@ object ProfileSyncService {
             val waitSecs = ((SUBMIT_COOLDOWN_MS - elapsed) / 1000L).coerceAtLeast(1L)
             return@withContext SubmissionResult.NetworkError("Please wait $waitSecs seconds before submitting another profile update.")
         }
-        lastSubmitTimestamp = now
 
-        // Step 1: Pre-sanitization profanity check
+        // Step 1: Pre-sanitization profanity check (0 API calls)
         val nameCheck = ProfanityFilter.checkName(displayName)
         if (!nameCheck.isClean) {
             return@withContext SubmissionResult.RejectedLocally(
                 nameCheck.reason ?: "Display name contains prohibited or inappropriate words."
             )
         }
+        if (bio.isNotBlank() && ProfanityFilter.hasProfanity(bio)) {
+            return@withContext SubmissionResult.RejectedLocally(
+                "Motto contains inappropriate or prohibited words 🛡️"
+            )
+        }
+
+        lastSubmitTimestamp = now
 
         val currentProfile = ProfileManager.getProfile(context)
-        val isNameChanged = displayName.trim().isNotBlank() && displayName.trim() != currentProfile.displayName.trim()
-        val isBioChanged = bio.trim() != currentProfile.bio.trim()
+        val trimmedName = displayName.trim()
+        val trimmedBio = bio.trim().take(150)
+        val preservedApprovedName = currentProfile.lastApprovedDisplayName?.takeIf { it.isNotBlank() } ?: currentProfile.displayName
+        val preservedApprovedBio = currentProfile.lastApprovedBio ?: currentProfile.bio
+        val preservedApprovedAvatar = currentProfile.lastApprovedAvatar ?: currentProfile.avatarUrl
+
+        val isNameChanged = trimmedName.isNotBlank() && trimmedName != preservedApprovedName.trim()
+        val isBioChanged = trimmedBio.isNotBlank() && trimmedBio != preservedApprovedBio.trim()
         val isPhotoPending = LocalAvatarManager.isAvatarPendingUpload(context)
         val isPhotoChanged = isPhotoPending && LocalAvatarManager.hasCustomAvatar(context)
 
         val rawUserId = AuthManager.getUserId(context)
-        val userEmail = AuthManager.getUserEmail(context) ?: ""
         val isLoggedIn = AuthManager.isLoggedIn(context) && !AuthManager.isGuest(context) && !rawUserId.isNullOrBlank()
         val userId = if (!rawUserId.isNullOrBlank()) {
             rawUserId
@@ -96,19 +104,23 @@ object ProfileSyncService {
             fallbackPresetEmoji
         }
 
-        val newStatus = if (isLoggedIn && (isNameChanged || isPhotoChanged)) ModerationStatus.PENDING_APPROVAL else currentProfile.moderationStatus
-        val pendingName = if (isLoggedIn && isNameChanged) displayName.trim() else null
+        val requiresModeration = isLoggedIn && (isNameChanged || isBioChanged || isPhotoChanged)
+        val newStatus = if (requiresModeration) ModerationStatus.PENDING_APPROVAL else ModerationStatus.APPROVED
+        val pendingName = if (isLoggedIn && isNameChanged) trimmedName else null
 
         val updatedProfile = currentProfile.copy(
-            displayName = if (isLoggedIn && isNameChanged) currentProfile.displayName else displayName.trim(),
+            displayName = trimmedName,
+            lastApprovedDisplayName = if (requiresModeration) preservedApprovedName else trimmedName,
             pendingDisplayName = pendingName,
-            bio = bio.trim().take(150),
+            bio = trimmedBio,
+            lastApprovedBio = if (requiresModeration) preservedApprovedBio else trimmedBio,
             targetExam = targetExam.trim().take(40),
             dailyGoalMinutes = dailyGoalMinutes.coerceIn(15, 960),
             avatarPresetId = avatarPresetId,
             avatarUrl = effectivePublicAvatar,
+            lastApprovedAvatar = if (requiresModeration) preservedApprovedAvatar else effectivePublicAvatar,
             moderationStatus = newStatus,
-            rejectionReason = if (isLoggedIn && isNameChanged) null else currentProfile.rejectionReason,
+            rejectionReason = if (isLoggedIn && (isNameChanged || isBioChanged)) null else currentProfile.rejectionReason,
             updatedAt = System.currentTimeMillis()
         )
 
@@ -125,27 +137,41 @@ object ProfileSyncService {
                 val anonKey = BuildConfig.SUPABASE_ANON_KEY
 
                 if (supabaseUrl.isNotBlank() && anonKey.isNotBlank()) {
+                    val changedFields = JSONArray().apply {
+                        if (isNameChanged) put("name")
+                        if (isBioChanged) put("bio")
+                        if (isPhotoChanged) put("image")
+                    }
+
                     val pendingJson = JSONObject().apply {
-                        put("display_name", displayName.trim())
-                        put("displayName", displayName.trim())
-                        put("mood", bio.trim())
-                        put("bio", bio.trim())
+                        put("changed_fields", changedFields)
+                        put("display_name", trimmedName)
+                        put("displayName", trimmedName)
+                        put("last_approved_name", preservedApprovedName)
+                        put("mood", trimmedBio)
+                        put("bio", trimmedBio)
+                        put("last_approved_bio", preservedApprovedBio)
                         put("exam_target", targetExam.trim())
                         put("targetExam", targetExam.trim())
                         put("avatar_preset", avatarPresetId)
                         put("avatarPreset", avatarPresetId)
                         put("avatar_url", effectivePublicAvatar)
                         put("avatarUrl", effectivePublicAvatar)
+                        put("last_approved_avatar", preservedApprovedAvatar)
                         put("photo_changed", isPhotoChanged)
                         put("submitted_at", System.currentTimeMillis())
                     }
 
                     val patchObj = JSONObject().apply {
-                        if (isNameChanged || isPhotoChanged) {
+                        if (requiresModeration) {
                             put("profile_status", "pending")
                             put("pending_profile_json", pendingJson.toString())
+                        } else {
+                            put("profile_status", "approved")
+                            put("user_name", trimmedName)
+                            put("profile_image_uri", effectivePublicAvatar)
+                            put("pending_profile_json", JSONObject.NULL)
                         }
-                        put("profile_image_uri", effectivePublicAvatar)
                         put("updated_at", System.currentTimeMillis())
                     }
 
@@ -153,69 +179,69 @@ object ProfileSyncService {
                     val url = URL("$supabaseUrl/rest/v1/user_sync_data?user_id=eq.$encodedUserId")
                     var authToken = CloudSyncApiClient.resolveAuthToken(context, anonKey)
                     val patchBodyStr = patchObj.toString()
-                    var conn = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "PATCH"
-                        setRequestProperty("apikey", anonKey)
-                        setRequestProperty("Authorization", "Bearer $authToken")
-                        setRequestProperty("Content-Type", "application/json")
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                        doOutput = true
-                        outputStream.use { os -> os.write(patchBodyStr.toByteArray(Charsets.UTF_8)) }
-                    }
 
-                    var code = conn.responseCode
-                    if (code == 401 && authToken != anonKey) {
-                        conn.disconnect()
-                        conn = (url.openConnection() as HttpURLConnection).apply {
+                    var code = -1
+                    try {
+                        var conn = (url.openConnection() as HttpURLConnection).apply {
                             requestMethod = "PATCH"
                             setRequestProperty("apikey", anonKey)
-                            setRequestProperty("Authorization", "Bearer $anonKey")
+                            setRequestProperty("Authorization", "Bearer $authToken")
                             setRequestProperty("Content-Type", "application/json")
                             connectTimeout = 8000
                             readTimeout = 8000
                             doOutput = true
                             outputStream.use { os -> os.write(patchBodyStr.toByteArray(Charsets.UTF_8)) }
                         }
-                        code = conn.responseCode
-                    }
-                    conn.disconnect()
-                    Log.d(TAG, "Profile update PATCH response code: $code")
 
-                    // Trigger cloud sync to update prefs_data
-                    CloudSyncManager.syncDataToCloud(context, force = true)
+                        try {
+                            code = conn.responseCode
+                        } finally {
+                            conn.disconnect()
+                        }
+                        if (code == 401 && authToken != anonKey) {
+                            conn = (url.openConnection() as HttpURLConnection).apply {
+                                requestMethod = "PATCH"
+                                setRequestProperty("apikey", anonKey)
+                                setRequestProperty("Authorization", "Bearer $anonKey")
+                                setRequestProperty("Content-Type", "application/json")
+                                connectTimeout = 8000
+                                readTimeout = 8000
+                                doOutput = true
+                                outputStream.use { os -> os.write(patchBodyStr.toByteArray(Charsets.UTF_8)) }
+                            }
+                            try {
+                                code = conn.responseCode
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        lastSubmitTimestamp = 0L
+                        Log.e(TAG, "Error syncing profile to Supabase user_sync_data", e)
+                        return@withContext SubmissionResult.NetworkError("Failed to sync profile. Check your connection and try again.")
+                    }
+                    Log.d(TAG, "Profile update PATCH response code: $code")
+                    if (code !in 200..299) {
+                        lastSubmitTimestamp = 0L
+                        return@withContext SubmissionResult.NetworkError("Profile sync failed (HTTP $code). Please try again.")
+                    }
+
+                    // Only trigger full cloud sync when no moderation is pending so we never
+                    // race with moderate-profile and overwrite user_name / profile_image_uri.
+                    if (!requiresModeration) {
+                        CloudSyncManager.syncDataToCloud(context, force = true)
+                    }
                 }
             } catch (e: Exception) {
+                lastSubmitTimestamp = 0L
                 Log.e(TAG, "Error syncing profile to Supabase user_sync_data", e)
+                return@withContext SubmissionResult.NetworkError("Failed to sync profile. Check your connection and try again.")
             }
         }
 
-        // Step 4: Direct guaranteed Telegram Bot Dispatch (Only for logged-in authenticated users)
-        val requiresModeration = isLoggedIn && (isNameChanged || isBioChanged || isPhotoChanged)
-        if (requiresModeration) {
-            try {
-                sendDirectTelegramApprovalCard(
-                    userId = userId,
-                    oldName = currentProfile.displayName,
-                    newName = displayName.trim(),
-                    oldBio = currentProfile.bio,
-                    newBio = bio.trim(),
-                    isNameChanged = isNameChanged,
-                    isBioChanged = isBioChanged,
-                    isPhotoChanged = isPhotoChanged,
-                    userEmail = userEmail,
-                    avatarFile = avatarFile
-                )
-            } catch (e: Exception) {
-                Log.e(TAG, "Telegram direct dispatch failed", e)
-            }
-        }
-
-        val successMsg = if (isLoggedIn && (isNameChanged || isPhotoChanged)) {
-            "✓ Profile submitted for review! Changes will update shortly."
-        } else {
-            "✓ Profile updated successfully."
-        }
+        // Step 4: Backend Supabase Edge Function handles Gemini moderation on changed_fields
+        // and falls back to Telegram only when uncertain or rate-limited.
+        val successMsg = "✓ Profile updated."
 
         return@withContext SubmissionResult.Success(
             isAutoApproved = !isLoggedIn || (!isNameChanged && !isPhotoChanged),
@@ -290,6 +316,12 @@ object ProfileSyncService {
                 val record = arr.getJSONObject(0)
                 val changed = ProfileManager.updateFromCloudRecord(context, record)
                 Log.d(TAG, "Profile status successfully refreshed from Supabase: status=${record.optString("profile_status")}, changed=$changed")
+                val updated = ProfileManager.getProfile(context)
+                if (!LocalAvatarManager.hasCustomAvatar(context) &&
+                    (updated.avatarUrl.startsWith("http://") || updated.avatarUrl.startsWith("https://"))
+                ) {
+                    LocalAvatarManager.downloadAndSaveRemoteAvatar(context, updated.avatarUrl)
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to refresh profile status from cloud: ${e.message}")
@@ -301,6 +333,34 @@ object ProfileSyncService {
         return@withContext ProfileManager.getProfile(context)
     }
 
+    /**
+     * Silently polls Supabase briefly after a profile edit so the app picks up
+     * Edge Function auto-approval/rejection within seconds without leaving the app.
+     */
+    suspend fun awaitModerationResult(
+        context: Context,
+        onResolved: suspend (UserProfile) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val backoffMs = longArrayOf(2000L, 3000L, 4000L)
+        for (waitMs in backoffMs) {
+            if (ProfileManager.getProfile(context).moderationStatus != ModerationStatus.PENDING_APPROVAL) {
+                break
+            }
+            delay(waitMs)
+            val updated = refreshProfileStatus(context)
+            if (updated.moderationStatus != ModerationStatus.PENDING_APPROVAL) {
+                if (updated.moderationStatus == ModerationStatus.REJECTED) {
+                    ProfileManager.acknowledgeRejection(context)
+                } else if (updated.moderationStatus == ModerationStatus.APPROVED) {
+                    CloudSyncManager.syncDataToCloud(context, force = true)
+                }
+                LeaderboardManager.clearCache()
+                onResolved(ProfileManager.getProfile(context))
+                return@withContext
+            }
+        }
+    }
+
     internal fun uploadAvatarToSupabaseStorage(userId: String, file: File): String? {
         val supabaseUrl = BuildConfig.SUPABASE_URL
         val anonKey = BuildConfig.SUPABASE_ANON_KEY
@@ -309,167 +369,32 @@ object ProfileSyncService {
         val fileName = "user_${userId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}_${System.currentTimeMillis()}.jpg"
         val uploadUrl = URL("$supabaseUrl/storage/v1/object/avatars/$fileName")
         val conn = uploadUrl.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("apikey", anonKey)
-        conn.setRequestProperty("Authorization", "Bearer $anonKey")
-        conn.setRequestProperty("Content-Type", "image/jpeg")
-        conn.connectTimeout = 10000
-        conn.readTimeout = 10000
-        conn.doOutput = true
-
-        FileInputStream(file).use { fis ->
-            conn.outputStream.use { os ->
-                fis.copyTo(os)
-            }
-        }
-
-        val code = conn.responseCode
-        if (code in 200..299) {
-            val publicUrl = "$supabaseUrl/storage/v1/object/public/avatars/$fileName"
-            Log.i(TAG, "Successfully uploaded avatar to Supabase Storage: $publicUrl")
-            return publicUrl
-        } else {
-            Log.w(TAG, "Supabase storage upload failed with HTTP $code")
-            return null
-        }
-    }
-
-    private fun sendDirectTelegramApprovalCard(
-        userId: String,
-        oldName: String,
-        newName: String,
-        oldBio: String,
-        newBio: String,
-        isNameChanged: Boolean,
-        isBioChanged: Boolean,
-        isPhotoChanged: Boolean,
-        userEmail: String,
-        avatarFile: File?
-    ) {
         try {
-            val header = "🛡️ <b>[PROFILE APPROVAL REQUEST]</b>\n\n"
-            val nameSection = if (isNameChanged) {
-                "👤 <b>Display Name:</b>\n<code>${escapeHtml(oldName)}</code> ➔ <b><code>${escapeHtml(newName)}</code></b>\n\n"
-            } else ""
-
-            val bioSection = if (isBioChanged && (newBio.isNotBlank() || oldBio.isNotBlank())) {
-                "💬 <b>Bio / Motto:</b>\n<i>\"${escapeHtml(oldBio.ifBlank { "None" })}\"</i> ➔ <b><i>\"${escapeHtml(newBio.ifBlank { "None" })}\"</i></b>\n\n"
-            } else ""
-
-            val photoSection = if (isPhotoChanged) {
-                "📸 <b>Profile Photo:</b> ⚠️ <code>New Photo Uploaded</code>\n\n"
-            } else ""
-
-            val footer = "──────────────────\n" +
-                    "🆔 <b>User ID:</b> <code>${escapeHtml(userId)}</code>\n" +
-                    "📱 <b>Source:</b> Android App" + (if (userEmail.isNotBlank()) " • 📧 <code>${escapeHtml(userEmail)}</code>" else "")
-
-            val fullCaption = (header + nameSection + bioSection + photoSection + footer).take(1024)
-
-            val keyboard = JSONObject().apply {
-                val row = JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("text", "✅ Approve")
-                        put("callback_data", "approve:$userId")
-                    })
-                    put(JSONObject().apply {
-                        put("text", "❌ Reject")
-                        put("callback_data", "reject:$userId")
-                    })
-                }
-                put("inline_keyboard", JSONArray().apply { put(row) })
-            }
-
-            // ONLY send photo if the photo was actually changed/newly picked
-            if (isPhotoChanged && avatarFile != null && avatarFile.exists() && avatarFile.length() > 0) {
-                val boundary = "==Boundary_${System.currentTimeMillis()}=="
-                val lineEnd = "\r\n"
-                val twoHyphens = "--"
-
-                val url = URL("https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendPhoto")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.requestMethod = "POST"
-                conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                conn.connectTimeout = 12000
-                conn.readTimeout = 12000
-                conn.doOutput = true
-
-                val outputStream: OutputStream = conn.outputStream
-                val writer = PrintWriter(OutputStreamWriter(outputStream, "UTF-8"), true)
-
-                // chat_id param
-                writer.append(twoHyphens).append(boundary).append(lineEnd)
-                writer.append("Content-Disposition: form-data; name=\"chat_id\"").append(lineEnd).append(lineEnd)
-                writer.append(TELEGRAM_CHAT_ID).append(lineEnd)
-
-                // caption param
-                writer.append(twoHyphens).append(boundary).append(lineEnd)
-                writer.append("Content-Disposition: form-data; name=\"caption\"").append(lineEnd).append(lineEnd)
-                writer.append(fullCaption).append(lineEnd)
-
-                // parse_mode param
-                writer.append(twoHyphens).append(boundary).append(lineEnd)
-                writer.append("Content-Disposition: form-data; name=\"parse_mode\"").append(lineEnd).append(lineEnd)
-                writer.append("HTML").append(lineEnd)
-
-                // reply_markup param
-                writer.append(twoHyphens).append(boundary).append(lineEnd)
-                writer.append("Content-Disposition: form-data; name=\"reply_markup\"").append(lineEnd).append(lineEnd)
-                writer.append(keyboard.toString()).append(lineEnd)
-
-                // photo file param
-                writer.append(twoHyphens).append(boundary).append(lineEnd)
-                writer.append("Content-Disposition: form-data; name=\"photo\"; filename=\"avatar.jpg\"").append(lineEnd)
-                writer.append("Content-Type: image/jpeg").append(lineEnd).append(lineEnd)
-                writer.flush()
-
-                FileInputStream(avatarFile).use { fis ->
-                    fis.copyTo(outputStream)
-                }
-                outputStream.flush()
-
-                writer.append(lineEnd)
-                writer.append(twoHyphens).append(boundary).append(twoHyphens).append(lineEnd)
-                writer.flush()
-                writer.close()
-
-                val code = conn.responseCode
-                Log.i(TAG, "Telegram sendPhoto multipart status: $code")
-                if (code in 200..299) return
-            }
-
-            // If photo was not changed, send clean text message with only changed fields
-            val msgUrl = URL("https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage")
-            val conn = msgUrl.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
+            conn.setRequestProperty("apikey", anonKey)
+            conn.setRequestProperty("Authorization", "Bearer $anonKey")
+            conn.setRequestProperty("Content-Type", "image/jpeg")
+            conn.connectTimeout = 10000
+            conn.readTimeout = 10000
             conn.doOutput = true
 
-            val payload = JSONObject().apply {
-                put("chat_id", TELEGRAM_CHAT_ID)
-                put("text", fullCaption)
-                put("parse_mode", "HTML")
-                put("reply_markup", keyboard)
-            }
-
-            conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+            FileInputStream(file).use { fis ->
+                conn.outputStream.use { os ->
+                    fis.copyTo(os)
+                }
             }
 
             val code = conn.responseCode
-            Log.i(TAG, "Direct Telegram sendMessage response status: $code")
-        } catch (e: Exception) {
-            Log.e(TAG, "Direct Telegram dispatch error", e)
+            if (code in 200..299) {
+                val publicUrl = "$supabaseUrl/storage/v1/object/public/avatars/$fileName"
+                Log.i(TAG, "Successfully uploaded avatar to Supabase Storage: $publicUrl")
+                return publicUrl
+            } else {
+                Log.w(TAG, "Supabase storage upload failed with HTTP $code")
+                return null
+            }
+        } finally {
+            conn.disconnect()
         }
-    }
-
-    private fun escapeHtml(str: String): String {
-        return str
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
     }
 }

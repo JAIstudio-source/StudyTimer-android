@@ -116,6 +116,8 @@ object CloudSyncManager {
                     profileImageUri = pImg
                 )
                 ProfileManager.updateFromCloudRecord(context, record)
+                applyAdminOverridesFromRecord(context, record)
+                applyAdminUserControls(context, record)
                 return@withContext Pair(meta, record)
             }
         } catch (e: Exception) {
@@ -167,6 +169,11 @@ object CloudSyncManager {
             return SyncResult(isSuccess = false, errorMessage = "Cloud configuration credentials missing.", isUnauthenticated = false)
         }
 
+        if (RemoteConfigManager.isCloudSyncDisabled(context)) {
+            Log.w(TAG, "Cloud sync paused by remote config.")
+            return SyncResult(isSuccess = false, errorMessage = "Cloud sync is temporarily paused for maintenance.", isUnauthenticated = false)
+        }
+
         return try {
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
             val lastSync = sharedPrefs.getLong("last_cloud_sync_timestamp", 0L)
@@ -210,18 +217,21 @@ object CloudSyncManager {
             val examJsonStr = examPrefs.getString("exams_list_json", "[]") ?: "[]"
             prefsJson.put("__exam_countdowns_data__", examJsonStr)
 
-            val userName = ProfileManager.getEffectiveDisplayName(context).trim().take(50)
+            val isModerationPending = ProfileManager.getProfile(context).moderationStatus == ModerationStatus.PENDING_APPROVAL
+            val userName = ProfileManager.getPublicDisplayName(context).trim().take(50)
             val userEmail = (AuthManager.getUserEmail(context) ?: "").trim().take(100)
-            val profileImg = ProfileManager.getEffectiveAvatarUrl(context).trim().take(300)
+            val profileImg = ProfileManager.getPublicAvatarUrl(context).trim().take(300)
             val localLastMod = BackupManager(context).getLastModifiedTimestamp()
 
             CloudSyncMergeEngine.pruneLargePrefsData(prefsJson, maxAllowedLen = 47000)
 
             val payload = JSONObject().apply {
                 put("user_id", userId)
-                put("user_name", userName)
+                if (!isModerationPending) {
+                    put("user_name", userName)
+                    put("profile_image_uri", profileImg)
+                }
                 put("user_email", userEmail)
-                put("profile_image_uri", profileImg)
                 put("prefs_data", prefsJson.toString())
                 put("timeline_data", timelineJsonStr)
                 put("updated_at", maxOf(localLastMod, now))
@@ -521,6 +531,8 @@ object CloudSyncManager {
         }
 
         ProfileManager.updateFromCloudRecord(context, cloudRecord)
+        applyAdminOverridesFromRecord(context, cloudRecord)
+        applyAdminUserControls(context, cloudRecord)
         val cloudName = if (cloudRecord.has("user_name") && cloudRecord.optString("user_name").isNotBlank() && cloudRecord.optString("user_name") != "Student") {
             cloudRecord.optString("user_name")
         } else {
@@ -528,6 +540,47 @@ object CloudSyncManager {
         }
         if (cloudName.isNotBlank() && cloudName != "Student" && cloudName != "null") {
             AuthManager.updateUserName(context, cloudName.trim().take(50))
+        }
+    }
+
+    private fun applyAdminUserControls(context: Context, record: JSONObject) {
+        try {
+            val resetAt = record.optLong("admin_streak_reset_at", 0L)
+            if (resetAt > 0L) {
+                val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+                val lastApplied = prefs.getLong("__last_admin_streak_reset_at__", 0L)
+                if (resetAt > lastApplied) {
+                    prefs.edit()
+                        .putInt("current_streak", 0)
+                        .putLong("__last_admin_streak_reset_at__", resetAt)
+                        .apply()
+                }
+            }
+
+            val forceLogoutBefore = record.optLong("force_logout_before", 0L)
+            if (forceLogoutBefore > 0L && AuthManager.isLoggedIn(context) && !AuthManager.isGuest(context)) {
+                val loginTs = AuthManager.getLoginTimestamp(context)
+                if (loginTs == 0L || forceLogoutBefore > loginTs) {
+                    Log.w(TAG, "Force logout triggered by admin (force_logout_before=$forceLogoutBefore, loginTs=$loginTs)")
+                    AuthManager.logout(context, createSafetySnapshot = true)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Non-fatal: failed to apply admin user controls", e)
+        }
+    }
+
+    private fun applyAdminOverridesFromRecord(context: Context, record: JSONObject) {
+        try {
+            val raw = record.opt("admin_subject_overrides") ?: return
+            val obj = when (raw) {
+                is JSONObject -> raw
+                is String -> if (raw.isNotBlank() && raw != "null" && raw != "{}") JSONObject(raw) else null
+                else -> null
+            } ?: return
+            SubjectTagManager.applyAdminSubjectOverrides(context, obj)
+        } catch (e: Exception) {
+            Log.w(TAG, "Non-fatal: failed to apply admin_subject_overrides", e)
         }
     }
 
@@ -551,8 +604,20 @@ object CloudSyncManager {
                     else -> editor.putLong(key, value.toLong())
                 }
             }
-            is String -> editor.putString(key, value)
-            is JSONArray -> editor.putString(key, value.toString())
+            is String -> {
+                if (key in SyncPrefSchema.STRING_SET_PREF_KEYS) {
+                    editor.putStringSet(key, CloudSyncMergeEngine.parseHiddenSubjects(value))
+                } else {
+                    editor.putString(key, value)
+                }
+            }
+            is JSONArray -> {
+                if (key in SyncPrefSchema.STRING_SET_PREF_KEYS) {
+                    editor.putStringSet(key, CloudSyncMergeEngine.parseHiddenSubjects(value))
+                } else {
+                    editor.putString(key, value.toString())
+                }
+            }
             is JSONObject -> editor.putString(key, value.toString())
         }
     }
@@ -697,6 +762,19 @@ object CloudSyncManager {
                 onError = { e -> Log.w(TAG, "Failed to read embedded subject_tags_data on restore", e) }
             )
             val subjectTagsObj = if (subjectTagsStr.isNotEmpty()) JSONObject(subjectTagsStr) else null
+            val cloudExamsStr = CloudSyncMergeEngine.extractEmbeddedField(
+                cloudRecord = record,
+                directColumnKey = "exam_countdowns_data",
+                embeddedPrefsKey = "__exam_countdowns_data__",
+                cloudPrefsStr = prefsStr,
+                onError = { e -> Log.w(TAG, "Failed to read embedded exam_countdowns_data on restore", e) }
+            )
+
+            if (prefsObj == null && subjectTagsObj == null && timelineStr.isEmpty() && cloudExamsStr.isEmpty()) {
+                return false
+            }
+
+            BackupManager(context).createPreAuthSafetySnapshot("pre_cloud_restore")
 
             if (finalUserName.isNotBlank() && finalUserName != "null") {
                 AuthManager.updateUserName(context, finalUserName.trim().take(50))
@@ -706,14 +784,19 @@ object CloudSyncManager {
             }
 
             val sharedPrefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
-            sharedPrefs.edit().clear().commit()
-            val subPrefs = context.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE)
-            subPrefs.edit().clear().commit()
-            val examPrefs = context.getSharedPreferences("studytimer_exam_countdowns", Context.MODE_PRIVATE)
-            examPrefs.edit().clear().commit()
-
             if (prefsObj != null) {
+                sharedPrefs.edit().clear().commit()
                 restoreMainPrefs(context, sharedPrefs, prefsObj)
+            }
+            val subPrefs = context.getSharedPreferences("studytimer_subject_tags", Context.MODE_PRIVATE)
+            if (subjectTagsObj != null) {
+                subPrefs.edit().clear().commit()
+                restoreSubjectTags(subPrefs, subjectTagsObj)
+            }
+            val examPrefs = context.getSharedPreferences("studytimer_exam_countdowns", Context.MODE_PRIVATE)
+            if (cloudExamsStr.isNotEmpty() && cloudExamsStr != "[]") {
+                examPrefs.edit().clear().commit()
+                examPrefs.edit().putString("exams_list_json", cloudExamsStr).commit()
             }
 
             ProfileManager.updateFromCloudRecord(context, record)
@@ -724,20 +807,8 @@ object CloudSyncManager {
                 }
             }
 
-            if (subjectTagsObj != null) {
-                restoreSubjectTags(subPrefs, subjectTagsObj)
-            }
-
-            val cloudExamsStr = CloudSyncMergeEngine.extractEmbeddedField(
-                cloudRecord = record,
-                directColumnKey = "exam_countdowns_data",
-                embeddedPrefsKey = "__exam_countdowns_data__",
-                cloudPrefsStr = prefsStr,
-                onError = { e -> Log.w(TAG, "Failed to read embedded exam_countdowns_data on restore", e) }
-            )
-            if (cloudExamsStr.isNotEmpty() && cloudExamsStr != "[]") {
-                examPrefs.edit().putString("exams_list_json", cloudExamsStr).commit()
-            }
+            applyAdminOverridesFromRecord(context, record)
+            applyAdminUserControls(context, record)
 
             if (timelineStr.isNotEmpty()) {
                 TimelineLogger.importRaw(context, timelineStr)
@@ -767,7 +838,7 @@ object CloudSyncManager {
                     val v = prefsObj.get(k)
                     when (v) {
                         is String -> {
-                            if (k == "streak_frozen_dates") {
+                            if (k in SyncPrefSchema.STRING_SET_PREF_KEYS) {
                                 val set = CloudSyncMergeEngine.parseHiddenSubjects(v)
                                 editor.putStringSet(k, set)
                             } else {
@@ -775,7 +846,7 @@ object CloudSyncManager {
                             }
                         }
                         is JSONArray -> {
-                            if (k == "streak_frozen_dates") {
+                            if (k in SyncPrefSchema.STRING_SET_PREF_KEYS) {
                                 val set = CloudSyncMergeEngine.parseHiddenSubjects(v)
                                 editor.putStringSet(k, set)
                             } else {

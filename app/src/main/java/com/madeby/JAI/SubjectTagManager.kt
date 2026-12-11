@@ -947,4 +947,36 @@ object SubjectTagManager {
             else -> emptyList()
         }
     }
+
+    /**
+     * Applies admin-pushed subject renames from `user_sync_data.admin_subject_overrides`
+     * and blocks the old subject name locally so the user cannot reuse it anywhere.
+     */
+    fun applyAdminSubjectOverrides(context: Context, overridesObj: JSONObject?): Boolean {
+        if (overridesObj == null || overridesObj.length() == 0) return false
+        var changed = false
+        val allSubjects = getAllSubjects(context) + getAllCustomSubjectsRaw(context)
+        val keys = overridesObj.keys()
+        while (keys.hasNext()) {
+            val targetKey = keys.next().trim()
+            val newName = overridesObj.optString(targetKey, "").trim().take(25)
+            if (targetKey.isBlank() || newName.isBlank()) continue
+
+            if (!targetKey.startsWith("custom_")) {
+                ProfanityFilter.addLocalBlockedTerm(context, targetKey)
+            }
+
+            val matches = allSubjects.filter {
+                it.id == targetKey || it.name.equals(targetKey, ignoreCase = true)
+            }
+            for (subj in matches) {
+                if (!subj.name.equals(newName, ignoreCase = true)) {
+                    ProfanityFilter.addLocalBlockedTerm(context, subj.name)
+                    updateSubject(context, subj.copy(name = newName))
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
 }

@@ -306,13 +306,13 @@ class MainActivity : AppCompatActivity() {
                                 if (currentPanel == AppPanel.SETTINGS) {
                                     navigateToPanel(AppPanel.SETTINGS)
                                 }
-                                AppToast.show(this@MainActivity, "Profile picture updated locally. Sign in to submit for public verification!")
+                                AppToast.show(this@MainActivity, "Profile picture updated.")
                             }
                         }
                         return@showCropDialog
                     }
 
-                    AppToast.show(this, "Profile picture cropped. Submitting for approval...")
+                    AppToast.show(this, "Profile picture updated.")
 
                     // Strictly route via ProfileSyncService for moderation, storage upload, and Telegram admin dispatch
                     lifecycleScope.launch(Dispatchers.IO) {
@@ -333,6 +333,22 @@ class MainActivity : AppCompatActivity() {
                             buildCurrentPanel()
                             if (currentPanel == AppPanel.SETTINGS) {
                                 navigateToPanel(AppPanel.SETTINGS)
+                            }
+                        }
+
+                        if (ProfileManager.getProfile(this@MainActivity).moderationStatus == ModerationStatus.PENDING_APPROVAL) {
+                            ProfileSyncService.awaitModerationResult(this@MainActivity) {
+                                withContext(Dispatchers.Main) {
+                                    if (!isFinishing && !isDestroyed) {
+                                        tabPageCache.clear()
+                                        if (currentPanel == AppPanel.SETTINGS) {
+                                            refreshSettingsPanelPreservingScroll()
+                                        } else if (currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
+                                            buildCurrentPanel()
+                                        }
+                                        showPendingProfileRejectionNoticeIfAny()
+                                    }
+                                }
                             }
                         }
                     }
@@ -2675,7 +2691,10 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingNotificationAction: (() -> Unit)? = null
 
-    internal fun showNotificationRationaleDialog(onGranted: (() -> Unit)? = null) = BreakAndLectureDialogHelper(this).showNotificationRationaleDialog(onGranted)
+    internal fun showNotificationRationaleDialog(onGranted: (() -> Unit)? = null) {
+        pendingNotificationAction = onGranted
+        BreakAndLectureDialogHelper(this).showNotificationRationaleDialog(onGranted)
+    }
 
     internal fun handleStateToggle() {
         val prefs = getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
@@ -3301,30 +3320,34 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AppBlockerManager.onStudyTimerResumed(this)
+        ProfanityFilter.loadLocalBlockedTerms(this)
+        RemoteConfigManager.loadCached(this)
         val oldProfile = ProfileManager.getProfile(this)
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            ProfanityFilter.syncBlockedTerms(this@MainActivity)
+            RemoteConfigManager.sync(this@MainActivity)
             LeaderboardManager.syncVerifiedOfflineStudy(this@MainActivity)
             val updated = ProfileSyncService.refreshProfileStatus(this@MainActivity)
-            if (oldProfile.moderationStatus == ModerationStatus.PENDING_APPROVAL && updated.moderationStatus == ModerationStatus.APPROVED) {
+            if (oldProfile.moderationStatus == ModerationStatus.PENDING_APPROVAL && updated.moderationStatus != ModerationStatus.PENDING_APPROVAL) {
+                if (updated.moderationStatus == ModerationStatus.APPROVED) {
+                    CloudSyncManager.syncDataToCloud(this@MainActivity, force = true)
+                } else if (updated.moderationStatus == ModerationStatus.REJECTED) {
+                    ProfileManager.acknowledgeRejection(this@MainActivity)
+                }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     if (!isFinishing && !isDestroyed) {
-                        AppToast.show(this@MainActivity, "🎉 Your profile changes have been approved by the moderator!", Toast.LENGTH_LONG)
                         if (currentPanel == AppPanel.SETTINGS) {
                             refreshSettingsPanelPreservingScroll()
                         } else if (currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
                             buildCurrentPanel()
                         }
+                        showPendingProfileRejectionNoticeIfAny()
                     }
                 }
-            } else if (oldProfile.moderationStatus == ModerationStatus.PENDING_APPROVAL && updated.moderationStatus == ModerationStatus.REJECTED) {
+            } else {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     if (!isFinishing && !isDestroyed) {
-                        AppToast.show(this@MainActivity, "⚠️ Your recent profile edit was not approved.", Toast.LENGTH_LONG)
-                        if (currentPanel == AppPanel.SETTINGS) {
-                            refreshSettingsPanelPreservingScroll()
-                        } else if (currentPanel == AppPanel.COMMUNITY || currentPanel == AppPanel.LEADERBOARD) {
-                            buildCurrentPanel()
-                        }
+                        showPendingProfileRejectionNoticeIfAny()
                     }
                 }
             }
@@ -3341,6 +3364,17 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+
+    internal fun showPendingProfileRejectionNoticeIfAny() {
+        if (isFinishing || isDestroyed) return
+        val notice = ProfileManager.consumePendingRejectionNotice(this) ?: return
+        DialogFactory.showInfoDialog(
+            context = this,
+            themeCoordinator = themeCoordinator,
+            title = "Profile Update",
+            message = notice
+        )
+    }
 
     internal fun checkCelebration() {
         if (isFinishing || isDestroyed) return
@@ -3434,6 +3468,13 @@ class MainActivity : AppCompatActivity() {
         PlannerStateManager.removeListener(plannerGoalListener)
         liveWallpaperView?.release()
         systemDialogHelper.dismissDialogs()
+        listOf(lectureEndDialog, switchLectureDialog, scheduledLecturePromptDialog, inactivityCheckDialog).forEach { dlg ->
+            try { if (dlg?.isShowing == true) dlg.dismiss() } catch (_: Exception) {}
+        }
+        lectureEndDialog = null
+        switchLectureDialog = null
+        scheduledLecturePromptDialog = null
+        inactivityCheckDialog = null
         handler.removeCallbacks(holdToEndRunnable)
         handler.removeCallbacks(startupUpdateRunnable)
         handler.removeCallbacks(startupBatteryOptRunnable)

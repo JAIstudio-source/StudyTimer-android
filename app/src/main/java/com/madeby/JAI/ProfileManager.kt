@@ -17,6 +17,7 @@ data class UserProfile(
     val lastApprovedDisplayName: String? = null,
     val pendingDisplayName: String? = null,
     val bio: String = "",
+    val lastApprovedBio: String? = null,
     val targetExam: String = "Self-Study",
     val dailyGoalMinutes: Int = 120,
     val avatarUrl: String = "",
@@ -162,7 +163,19 @@ object ProfileManager {
     private const val PREFS_NAME = "StudyTimerPrefs"
     private const val KEY_PROFILE_JSON = "__user_profile__"
     private const val KEY_REJECTION_ACKNOWLEDGED = "profile_rejection_acknowledged"
+    private const val KEY_PENDING_REJECTION_NOTICE = "__pending_rejection_notice__"
+    private const val KEY_LAST_NOTIFIED_SUBMIT_TS = "__last_notified_rejection_submit_ts__"
     private const val TAG = "ProfileManager"
+
+    fun consumePendingRejectionNotice(context: Context): String? {
+        val prefs = getPrefs(context)
+        val msg = prefs.getString(KEY_PENDING_REJECTION_NOTICE, null)?.trim()
+        if (!msg.isNullOrBlank()) {
+            prefs.edit().remove(KEY_PENDING_REJECTION_NOTICE).apply()
+            return msg
+        }
+        return null
+    }
 
     fun isRejectionAcknowledged(context: Context): Boolean {
         return getPrefs(context).getBoolean(KEY_REJECTION_ACKNOWLEDGED, false)
@@ -229,11 +242,19 @@ object ProfileManager {
                 savedAvatar
             }
 
+            val savedBio = json.optString("bio", "")
+            val savedLastBio = if (json.has("lastApprovedBio") && !json.isNull("lastApprovedBio")) {
+                json.getString("lastApprovedBio")
+            } else {
+                savedBio
+            }
+
             UserProfile(
                 displayName = savedDisplayName,
                 lastApprovedDisplayName = savedLastApproved,
                 pendingDisplayName = if (json.has("pendingDisplayName") && !json.isNull("pendingDisplayName")) json.getString("pendingDisplayName") else null,
-                bio = json.optString("bio", ""),
+                bio = savedBio,
+                lastApprovedBio = savedLastBio,
                 targetExam = json.optString("targetExam", "Self-Study"),
                 dailyGoalMinutes = json.optInt("dailyGoalMinutes", 120),
                 avatarUrl = savedAvatar,
@@ -251,6 +272,7 @@ object ProfileManager {
 
     fun saveProfile(context: Context, profile: UserProfile) {
         val effectiveLastApproved = profile.lastApprovedDisplayName ?: profile.displayName
+        val effectiveLastBio = profile.lastApprovedBio ?: profile.bio
         val effectiveLastAvatar = profile.lastApprovedAvatar ?: profile.avatarUrl
 
         val json = JSONObject().apply {
@@ -258,6 +280,7 @@ object ProfileManager {
             put("lastApprovedDisplayName", effectiveLastApproved)
             put("pendingDisplayName", profile.pendingDisplayName ?: JSONObject.NULL)
             put("bio", profile.bio)
+            put("lastApprovedBio", effectiveLastBio)
             put("targetExam", profile.targetExam)
             put("dailyGoalMinutes", profile.dailyGoalMinutes)
             put("avatarUrl", profile.avatarUrl)
@@ -291,11 +314,31 @@ object ProfileManager {
         }
     }
 
+    /**
+     * Returns the display name safe for public leaderboards / cloud user_name.
+     * While a name edit is pending backend review, keeps the last approved name live.
+     */
+    fun getPublicDisplayName(context: Context): String {
+        val profile = getProfile(context)
+        if (profile.moderationStatus == ModerationStatus.PENDING_APPROVAL) {
+            val approved = profile.lastApprovedDisplayName?.trim()
+            if (!approved.isNullOrBlank() && approved != "Student") {
+                return approved
+            }
+            return AuthManager.getUserName(context)?.takeIf { it.isNotBlank() } ?: "Student"
+        }
+        return getEffectiveDisplayName(context)
+    }
+
     fun getPublicAvatarUrl(context: Context): String {
         val profile = getProfile(context)
-        val custom = profile.avatarUrl.trim()
-        if (custom.isNotBlank() && (custom.startsWith("http://") || custom.startsWith("https://") || custom.startsWith("data:"))) {
-            return custom
+        val candidate = if (profile.moderationStatus == ModerationStatus.PENDING_APPROVAL) {
+            profile.lastApprovedAvatar?.trim() ?: ""
+        } else {
+            profile.avatarUrl.trim()
+        }
+        if (candidate.isNotBlank() && (candidate.startsWith("http://") || candidate.startsWith("https://") || candidate.startsWith("data:"))) {
+            return candidate
         }
         val authUri = AuthManager.getProfileImageUri(context)?.trim() ?: ""
         if (authUri.startsWith("http://") || authUri.startsWith("https://")) {
@@ -335,6 +378,8 @@ object ProfileManager {
             val pendingBioFromCloud = pendingJson?.optString("bio", pendingJson.optString("mood", ""))?.trim()
             val pendingExamFromCloud = pendingJson?.optString("targetExam", pendingJson.optString("exam_target", ""))?.trim()
             val pendingAvatarFromCloud = pendingJson?.optString("avatarUrl", pendingJson.optString("avatar_url", ""))?.trim()
+            val moderatedDecisions = pendingJson?.optJSONObject("moderated_decisions")
+            val submittedAt = pendingJson?.optLong("submitted_at", 0L) ?: 0L
 
             val newStatus = when (statusStr) {
                 "approved" -> ModerationStatus.APPROVED
@@ -365,35 +410,94 @@ object ProfileManager {
             val finalAvatar = when (newStatus) {
                 ModerationStatus.APPROVED -> {
                     when {
-                        cloudImageUri.isNotBlank() && cloudImageUri != "null" -> cloudImageUri
                         !pendingAvatarFromCloud.isNullOrBlank() && pendingAvatarFromCloud != "null" -> pendingAvatarFromCloud
+                        cloudImageUri.isNotBlank() && cloudImageUri != "null" -> cloudImageUri
                         else -> current.avatarUrl
                     }
                 }
                 ModerationStatus.REJECTED -> {
-                    current.lastApprovedAvatar ?: current.avatarUrl
+                    current.lastApprovedAvatar ?: cloudImageUri.takeIf { it.isNotBlank() && it != "null" } ?: ""
+                }
+                ModerationStatus.PENDING_APPROVAL -> {
+                    when {
+                        current.avatarUrl.isNotBlank() -> current.avatarUrl
+                        !pendingAvatarFromCloud.isNullOrBlank() && pendingAvatarFromCloud != "null" -> pendingAvatarFromCloud
+                        cloudImageUri.isNotBlank() && cloudImageUri != "null" -> cloudImageUri
+                        else -> ""
+                    }
                 }
                 else -> {
                     if (cloudImageUri.isNotBlank() && cloudImageUri != "null") cloudImageUri else current.avatarUrl
                 }
             }
 
+            val finalBio = when (newStatus) {
+                ModerationStatus.APPROVED -> {
+                    if (pendingJson != null && (pendingJson.has("bio") || pendingJson.has("mood"))) {
+                        pendingBioFromCloud ?: ""
+                    } else {
+                        current.bio
+                    }
+                }
+                ModerationStatus.REJECTED -> current.lastApprovedBio ?: ""
+                else -> current.bio
+            }
+
+            val nameRejected = moderatedDecisions?.optString("name") == "reject" ||
+                (newStatus == ModerationStatus.REJECTED && current.pendingDisplayName != null)
+            val bioRejected = moderatedDecisions?.optString("bio") == "reject"
+            val imageRejected = moderatedDecisions?.optString("image") == "reject" ||
+                (newStatus == ModerationStatus.REJECTED && current.avatarUrl != finalAvatar)
+
+            if (imageRejected) {
+                LocalAvatarManager.markAvatarPendingUpload(context, false)
+                LocalAvatarManager.deleteAvatar(context)
+                if (finalAvatar.startsWith("http://") || finalAvatar.startsWith("https://")) {
+                    AuthManager.saveProfileImageUri(context, finalAvatar)
+                }
+            }
+
+            if ((nameRejected || bioRejected || imageRejected) && current.moderationStatus == ModerationStatus.PENDING_APPROVAL) {
+                val prefs = getPrefs(context)
+                val lastNotifiedTs = prefs.getLong(KEY_LAST_NOTIFIED_SUBMIT_TS, 0L)
+                if (submittedAt == 0L || submittedAt != lastNotifiedTs) {
+                    val parts = mutableListOf<String>()
+                    if (nameRejected) parts.add("display name")
+                    if (bioRejected) parts.add("motto")
+                    if (imageRejected) parts.add("profile photo")
+                    val joined = when (parts.size) {
+                        1 -> parts[0]
+                        2 -> "${parts[0]} and ${parts[1]}"
+                        else -> "${parts[0]}, ${parts[1]}, and ${parts[2]}"
+                    }
+                    val verb = if (parts.size == 1) "was" else "were"
+                    val notice = "Your $joined didn't follow our community guidelines, so your previous $joined $verb kept."
+                    prefs.edit()
+                        .putString(KEY_PENDING_REJECTION_NOTICE, notice)
+                        .putLong(KEY_LAST_NOTIFIED_SUBMIT_TS, submittedAt)
+                        .apply()
+                }
+            }
+
+            val resolvedStatus = if (newStatus == ModerationStatus.REJECTED) ModerationStatus.APPROVED else newStatus
+
             val updated = current.copy(
                 displayName = finalDisplayName,
-                lastApprovedDisplayName = if (newStatus == ModerationStatus.APPROVED) finalDisplayName else current.lastApprovedDisplayName,
-                pendingDisplayName = if (newStatus == ModerationStatus.APPROVED || newStatus == ModerationStatus.REJECTED) null else (current.pendingDisplayName ?: pendingNameFromCloud),
-                bio = if (newStatus == ModerationStatus.APPROVED && !pendingBioFromCloud.isNullOrBlank()) pendingBioFromCloud else (if (newStatus == ModerationStatus.REJECTED) "" else current.bio),
-                targetExam = if (newStatus == ModerationStatus.APPROVED && !pendingExamFromCloud.isNullOrBlank()) pendingExamFromCloud else current.targetExam,
+                lastApprovedDisplayName = if (resolvedStatus == ModerationStatus.APPROVED) finalDisplayName else current.lastApprovedDisplayName,
+                pendingDisplayName = if (resolvedStatus == ModerationStatus.APPROVED) null else (current.pendingDisplayName ?: pendingNameFromCloud),
+                bio = finalBio,
+                lastApprovedBio = if (resolvedStatus == ModerationStatus.APPROVED) finalBio else current.lastApprovedBio,
+                targetExam = if (resolvedStatus == ModerationStatus.APPROVED && !pendingExamFromCloud.isNullOrBlank()) pendingExamFromCloud else current.targetExam,
                 avatarUrl = finalAvatar,
-                lastApprovedAvatar = if (newStatus == ModerationStatus.APPROVED && finalAvatar.isNotBlank()) finalAvatar else current.lastApprovedAvatar,
-                moderationStatus = newStatus,
-                rejectionReason = if (newStatus == ModerationStatus.REJECTED) "Your recent profile edit was rejected by moderators. Reverted to previous approved profile." else null,
+                lastApprovedAvatar = if (resolvedStatus == ModerationStatus.APPROVED && finalAvatar.isNotBlank()) finalAvatar else (current.lastApprovedAvatar ?: cloudImageUri.takeIf { it.isNotBlank() && it != "null" }),
+                moderationStatus = resolvedStatus,
+                rejectionReason = null,
                 updatedAt = System.currentTimeMillis()
             )
 
             saveProfile(context, updated)
 
-            if (newStatus == ModerationStatus.APPROVED && finalDisplayName.isNotBlank() && finalDisplayName != "Student") {
+            if (resolvedStatus == ModerationStatus.APPROVED && finalDisplayName.isNotBlank() && finalDisplayName != "Student") {
                 AuthManager.updateUserName(context, finalDisplayName)
             }
             true

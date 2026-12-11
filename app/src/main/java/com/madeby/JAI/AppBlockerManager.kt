@@ -99,7 +99,7 @@ object AppBlockerManager {
      */
     fun muteBackgroundMedia(context: Context) {
         try {
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
             activeAudioManager = audioManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val focusRequest = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -138,6 +138,7 @@ object AppBlockerManager {
             }
         } catch (_: Exception) {}
         activeAudioFocusRequest = null
+        activeAudioManager = null
     }
 
     @Volatile

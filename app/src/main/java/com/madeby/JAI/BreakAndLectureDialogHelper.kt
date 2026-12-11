@@ -511,8 +511,9 @@ class BreakAndLectureDialogHelper(private val host: MainActivity) {
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     ActivityCompat.requestPermissions(host, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+                } else {
+                    onGranted?.invoke()
                 }
-                onGranted?.invoke()
             }
         }
         content.addView(btnAllow)

@@ -18,7 +18,8 @@ data class PyqBankChapter(
     val total: Int,
     val easy: Int,
     val medium: Int,
-    val hard: Int
+    val hard: Int,
+    val version: Int = 1
 )
 
 data class PyqBankSubject(

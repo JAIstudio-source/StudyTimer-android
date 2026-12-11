@@ -372,6 +372,34 @@ object PyqReportDialogHelper {
                     }
                 })
                 contentHolder.addView(tabRow)
+            } else if (current.hasScoreData) {
+                val totalQ = (current.correctCount + current.incorrectCount + current.skippedCount).coerceAtLeast(current.questionCount)
+                row1.addView(makeMetricCard("Score", "${current.correctCount} / $totalQ", isLeading = true))
+                row1.addView(makeMetricCard("Accuracy", "${current.accuracyPercent}%", isLeading = false))
+                contentHolder.addView(row1)
+
+                val row2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                row2.addView(makeMetricCard("Correct / Wrong / Skip", "${current.correctCount}  •  ${current.incorrectCount}  •  ${current.skippedCount}", isLeading = true))
+                row2.addView(makeMetricCard("Total Time", PyqSessionStore.formatCompact(current.totalDurationSecs), isLeading = false))
+                contentHolder.addView(row2)
+
+                val row3 = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, 0, dp(8))
+                }
+                row3.addView(makeMetricCard("Avg / Question", PyqSessionStore.formatClock(avg), isLeading = true))
+                row3.addView(makeMetricCard("Fastest / Slowest", fastSlowText, isLeading = false))
+                contentHolder.addView(row3)
+
+                // 5. Question Breakdown Header
+                contentHolder.addView(TextView(activity).apply {
+                    text = "QUESTION BREAKDOWN"
+                    textSize = 11f
+                    letterSpacing = 0.12f
+                    typeface = theme.getAppTypeface(isBold = true)
+                    setTextColor(subColor)
+                    setPadding(0, dp(2), 0, dp(8))
+                })
             } else {
                 row1.addView(makeMetricCard("Questions", "${current.questionCount}", isLeading = true))
                 row1.addView(makeMetricCard("Total Time", PyqSessionStore.formatCompact(current.totalDurationSecs), isLeading = false))
@@ -526,19 +554,27 @@ object PyqReportDialogHelper {
                         setPadding(0, dp(2), 0, dp(2))
                     })
 
-                    if (q.sol.isNotBlank() || q.solImgs.isNotEmpty()) {
-                        val solHolder = LinearLayout(activity).apply {
+                    val actionRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(4), 0, dp(2))
+                    }
+                    val hasSol = q.sol.isNotBlank() || q.solImgs.isNotEmpty()
+                    val solHolder = if (hasSol) {
+                        LinearLayout(activity).apply {
                             orientation = LinearLayout.VERTICAL
                             visibility = View.GONE
                             setPadding(0, dp(6), 0, 0)
                         }
+                    } else null
+                    if (hasSol && solHolder != null) {
                         var solLoaded = false
                         val toggleBtn = TextView(activity).apply {
                             text = "View Solution ▾"
                             textSize = 12f
                             typeface = theme.getAppTypeface(isBold = true)
                             setTextColor(primary)
-                            setPadding(0, dp(4), 0, dp(2))
+                            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                             setOnClickListener {
                                 val showing = solHolder.visibility == View.VISIBLE
                                 if (showing) {
@@ -564,9 +600,30 @@ object PyqReportDialogHelper {
                                 }
                             }
                         }
-                        qCard.addView(toggleBtn)
-                        qCard.addView(solHolder)
+                        actionRow.addView(toggleBtn)
+                    } else {
+                        actionRow.addView(View(activity).apply {
+                            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                        })
                     }
+                    actionRow.addView(TextView(activity).apply {
+                        text = "Report"
+                        textSize = 11f
+                        typeface = theme.getAppTypeface(isBold = true)
+                        setTextColor(subColor)
+                        setPaddingRelative(dp(8), dp(2), 0, dp(2))
+                        setOnClickListener {
+                            PyqQuestionReportHelper.showReportDialog(
+                                host = activity,
+                                examId = reviewResult.examId,
+                                subjectName = current.subjectName,
+                                chapterName = current.title,
+                                question = q
+                            )
+                        }
+                    })
+                    qCard.addView(actionRow)
+                    if (solHolder != null) qCard.addView(solHolder)
 
                     listContainer.addView(qCard)
                 }
@@ -670,10 +727,66 @@ object PyqReportDialogHelper {
             scrollView.addView(listContainer)
             contentHolder.addView(scrollView)
 
+            val canRetryMistakes = current.wrongQuestionIds.isNotEmpty() && current.chapterFile.isNotBlank()
+            if (canRetryMistakes) {
+                val retryBtn = Button(activity).apply {
+                    text = "Retry Mistakes (${current.wrongQuestionIds.size})"
+                    textSize = 13.5f
+                    isAllCaps = false
+                    typeface = theme.getAppTypeface(isBold = true)
+                    setTextColor(ThemeCoordinator.getContrastColor(primary))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(primary)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(46)
+                    ).apply {
+                        topMargin = dp(14)
+                    }
+                    PyqUiPolish.attachPressScale(this)
+                    setOnClickListener {
+                        isEnabled = false
+                        text = "Loading Mistakes..."
+                        val examIdToLoad = current.examId.ifBlank { PyqBankRepository.DEFAULT_EXAM_ID }
+                        val targetIds = current.wrongQuestionIds.toSet()
+                        activity.lifecycleScope.launch {
+                            val res = PyqBankRepository.fetchChapterQuestions(activity, current.chapterFile, examId = examIdToLoad)
+                            res.onSuccess { allQs ->
+                                val mistakeQs = allQs.filter { it.id in targetIds }
+                                if (mistakeQs.isEmpty()) {
+                                    AppToast.show(activity, "No matching mistake questions found")
+                                    isEnabled = true
+                                    text = "Retry Mistakes (${current.wrongQuestionIds.size})"
+                                    return@onSuccess
+                                }
+                                dialog.dismiss()
+                                val cleanChapter = current.title.removePrefix("PYQ • ").ifBlank { current.title }
+                                PyqPracticeSessionHelper.show(
+                                    host = activity,
+                                    subjectName = current.subjectName,
+                                    chapterName = cleanChapter,
+                                    questions = mistakeQs,
+                                    instantFeedback = true,
+                                    examId = examIdToLoad,
+                                    chapterFile = current.chapterFile
+                                )
+                            }.onFailure {
+                                isEnabled = true
+                                text = "Retry Mistakes (${current.wrongQuestionIds.size})"
+                                AppToast.show(activity, "Could not load chapter questions")
+                            }
+                        }
+                    }
+                }
+                contentHolder.addView(retryBtn)
+            }
+
             // 7. Footer Buttons
             val footerRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(16), 0, 0)
+                setPadding(0, dp(if (canRetryMistakes) 10 else 16), 0, 0)
             }
             if (showAllSessionsButton) {
                 val allBtn = Button(activity).apply {

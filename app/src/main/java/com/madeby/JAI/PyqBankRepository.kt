@@ -50,15 +50,33 @@ object PyqBankRepository {
             try {
                 val cached = File(cacheRoot(context, examId), "index.json")
                 if (!forceRefresh && cached.exists() && cached.length() > 10L) {
-                    return@withContext Result.success(parseIndex(cached.readText()))
+                    try {
+                        return@withContext Result.success(parseIndex(cached.readText()))
+                    } catch (_: Exception) {
+                        cached.delete()
+                    }
                 }
-                val oldVersion = if (cached.exists()) {
-                    try { parseIndex(cached.readText()).version } catch (_: Exception) { 0 }
-                } else 0
+                val oldIndex = if (cached.exists()) {
+                    try { parseIndex(cached.readText()) } catch (_: Exception) { null }
+                } else null
                 val raw = downloadText("${baseUrl(examId)}/index.json")
                 val parsed = parseIndex(raw)
-                if (oldVersion > 0 && parsed.version > oldVersion) {
-                    cacheRoot(context, examId).deleteRecursively()
+                if (oldIndex != null) {
+                    val oldVersions = oldIndex.subjects
+                        .flatMap { it.chapters }
+                        .associate { it.file to it.version }
+                    val bumpedFiles = parsed.subjects
+                        .flatMap { it.chapters }
+                        .filter { ch -> ch.version > (oldVersions[ch.file] ?: 1) }
+                        .map { it.file }
+                    if (bumpedFiles.isNotEmpty()) {
+                        val rootDir = cacheRoot(context, examId)
+                        for (fileRel in bumpedFiles) {
+                            File(rootDir, fileRel).delete()
+                        }
+                    } else if (parsed.version > oldIndex.version) {
+                        cacheRoot(context, examId).deleteRecursively()
+                    }
                 }
                 cached.parentFile?.mkdirs()
                 cached.writeText(raw)
@@ -69,6 +87,7 @@ object PyqBankRepository {
                     try {
                         return@withContext Result.success(parseIndex(cached.readText()))
                     } catch (_: Exception) {
+                        cached.delete()
                     }
                 }
                 Result.failure(e)
@@ -84,7 +103,11 @@ object PyqBankRepository {
         try {
             val cached = File(cacheRoot(context, examId), chapterFile)
             if (!forceRefresh && cached.exists() && cached.length() > 10L) {
-                return@withContext Result.success(parseChapterQuestions(cached.readText()))
+                try {
+                    return@withContext Result.success(parseChapterQuestions(cached.readText()))
+                } catch (_: Exception) {
+                    cached.delete()
+                }
             }
             val raw = downloadText("${baseUrl(examId)}/$chapterFile")
             val parsed = parseChapterQuestions(raw)
@@ -97,6 +120,7 @@ object PyqBankRepository {
                 try {
                     return@withContext Result.success(parseChapterQuestions(cached.readText()))
                 } catch (_: Exception) {
+                    cached.delete()
                 }
             }
             Result.failure(e)
@@ -204,7 +228,8 @@ object PyqBankRepository {
                                 total = cObj.optInt("total", 0),
                                 easy = cObj.optInt("easy", 0),
                                 medium = cObj.optInt("medium", 0),
-                                hard = cObj.optInt("hard", 0)
+                                hard = cObj.optInt("hard", 0),
+                                version = cObj.optInt("v", cObj.optInt("version", 1))
                             )
                         )
                     }

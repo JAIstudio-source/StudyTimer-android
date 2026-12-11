@@ -677,7 +677,8 @@ object PyqPracticeBrowserHelper {
                             chapterName = chapter.name,
                             questions = filtered,
                             instantFeedback = instantFeedback,
-                            examId = exam.id
+                            examId = exam.id,
+                            chapterFile = chapter.file
                         )
                     }.onFailure { err ->
                         isEnabled = true

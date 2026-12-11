@@ -520,8 +520,13 @@ object PyqHistorySectionHelper {
             fontFeatureSettings = "tnum"
             setTextColor(textColor)
         })
+        val avgLabel = "Avg ${PyqSessionStore.formatClock(record.avgSecsPerQuestion)}/q"
         metricsCol.addView(TextView(host).apply {
-            text = "Avg ${PyqSessionStore.formatClock(record.avgSecsPerQuestion)}/q"
+            text = if (record.hasScoreData) {
+                "${record.correctCount}/${record.questionCount} (${record.accuracyPercent}%) • $avgLabel"
+            } else {
+                avgLabel
+            }
             textSize = 11f
             fontFeatureSettings = "tnum"
             setTextColor(primary)

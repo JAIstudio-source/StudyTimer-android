@@ -486,9 +486,6 @@ object AppBlockerSettingsSheet {
             }
         }
         activity.lifecycle.addObserver(sheetLifecycleObserver)
-        dialog.setOnDismissListener {
-            activity.lifecycle.removeObserver(sheetLifecycleObserver)
-        }
 
         // 9. Bottom Done Button
         val doneBtn = TextView(activity).apply {
@@ -765,6 +762,7 @@ object AppBlockerSettingsSheet {
         }
 
         dialog.setOnDismissListener {
+            activity.lifecycle.removeObserver(sheetLifecycleObserver)
             onDismissed?.invoke()
         }
 

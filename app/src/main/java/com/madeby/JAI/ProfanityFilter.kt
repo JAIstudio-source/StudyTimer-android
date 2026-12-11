@@ -1,9 +1,25 @@
 package com.madeby.JAI
 
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import java.util.regex.Pattern
 
 object ProfanityFilter {
+    private const val TAG = "ProfanityFilter"
+    private const val PREFS_NAME = "StudyTimerPrefs"
+    private const val KEY_REMOTE_BLOCKED_TERMS = "__remote_blocked_terms__"
+    private const val KEY_LOCAL_BLOCKED_TERMS = "__local_blocked_terms__"
+    private const val KEY_LAST_SYNC_MS = "__blocked_terms_last_sync_ms__"
+    private const val SYNC_COOLDOWN_MS = 15 * 60 * 1000L
+
+    @Volatile
+    private var dynamicBlockedTerms: Set<String> = emptySet()
 
     private val VULGAR_HINDI_WORDS = listOf(
         "आंड़","आंड","आँड","बहनचोद","बेहेनचोद","भेनचोद","बकचोद","बकचोदी","बेवड़ा","बेवड़े",
@@ -110,7 +126,88 @@ object ProfanityFilter {
             if (word.length >= 4 && compact.contains(word)) return true
         }
 
+        // 6. Admin-blocked terms (synced from Supabase blocked_terms + per-user overrides)
+        val blocked = dynamicBlockedTerms
+        if (blocked.isNotEmpty()) {
+            val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
+            for (term in blocked) {
+                if (term.isBlank()) continue
+                if (lowerTrimmed == term || tokens.contains(term)) return true
+                val normTerm = normalizeText(term).filter { it.isLetterOrDigit() }
+                if (normTerm.length >= 4 && compact.contains(normTerm)) return true
+            }
+        }
+
         return false
+    }
+
+    fun loadLocalBlockedTerms(context: Context) {
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val remote = prefs.getStringSet(KEY_REMOTE_BLOCKED_TERMS, emptySet()) ?: emptySet()
+            val local = prefs.getStringSet(KEY_LOCAL_BLOCKED_TERMS, emptySet()) ?: emptySet()
+            dynamicBlockedTerms = (remote + local).map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.toSet()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load local blocked terms", e)
+        }
+    }
+
+    fun addLocalBlockedTerm(context: Context, term: String) {
+        val clean = term.trim().lowercase(Locale.ROOT)
+        if (clean.isBlank()) return
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val current = HashSet(prefs.getStringSet(KEY_LOCAL_BLOCKED_TERMS, emptySet()) ?: emptySet())
+            if (current.add(clean)) {
+                prefs.edit().putStringSet(KEY_LOCAL_BLOCKED_TERMS, current).apply()
+            }
+            loadLocalBlockedTerms(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to add local blocked term", e)
+        }
+    }
+
+    suspend fun syncBlockedTerms(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
+        loadLocalBlockedTerms(context)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val lastSync = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        if (!force && (now - lastSync) < SYNC_COOLDOWN_MS) return@withContext
+
+        val supabaseUrl = BuildConfig.SUPABASE_URL
+        val anonKey = BuildConfig.SUPABASE_ANON_KEY
+        if (supabaseUrl.isBlank() || anonKey.isBlank()) return@withContext
+
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("$supabaseUrl/rest/v1/blocked_terms?select=term")
+            conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("apikey", anonKey)
+            conn.setRequestProperty("Authorization", "Bearer $anonKey")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.connectTimeout = 5000
+            conn.readTimeout = 5000
+
+            if (conn.responseCode in 200..299) {
+                val resp = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val arr = JSONArray(resp)
+                val remoteSet = HashSet<String>()
+                for (i in 0 until arr.length()) {
+                    val term = arr.optJSONObject(i)?.optString("term", "")?.trim()?.lowercase(Locale.ROOT)
+                    if (!term.isNullOrBlank()) remoteSet.add(term)
+                }
+                prefs.edit()
+                    .putStringSet(KEY_REMOTE_BLOCKED_TERMS, remoteSet)
+                    .putLong(KEY_LAST_SYNC_MS, now)
+                    .apply()
+                loadLocalBlockedTerms(context)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Non-fatal: failed to sync blocked_terms", e)
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     fun checkName(rawText: String?): CheckResult {
