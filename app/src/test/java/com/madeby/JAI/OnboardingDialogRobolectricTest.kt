@@ -122,7 +122,7 @@ class OnboardingDialogRobolectricTest {
         val root = dialog.window!!.decorView
 
         // Step 1 -> Step 2
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         val backBtn = findByContentDescription(root, "Onboarding back")!!
@@ -132,11 +132,11 @@ class OnboardingDialogRobolectricTest {
         assertEquals(View.GONE, backBtn.visibility)
 
         // Step 1 -> Step 2 -> Step 3 -> Step 4
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         assertNotNull("Step 4 should show Google Sign-In", findByContentDescription(root, "Onboarding Google sign in"))
@@ -146,7 +146,7 @@ class OnboardingDialogRobolectricTest {
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         assertTrue("Dialog should remain open on Step 3 after Back key", dialog.isShowing)
-        assertNotNull("Step 3 should show Continue →", findButtonByText(root, "Continue →"))
+        assertNotNull("Step 3 should show Continue →", findButtonByText(root, "Continue"))
     }
 
     @Test
@@ -160,9 +160,9 @@ class OnboardingDialogRobolectricTest {
         nameInput.setText("Aarav")
 
         // Step 1 -> Step 2 -> Step 3 -> Step 4
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         val pomodoroOption = findClickableWithText(root, "Pomodoro")
@@ -170,7 +170,7 @@ class OnboardingDialogRobolectricTest {
         pomodoroOption!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         val guestBtn = findByContentDescription(root, "Onboarding continue as guest")
@@ -200,9 +200,9 @@ class OnboardingDialogRobolectricTest {
         nameInput.setText("ShouldBeSkipped")
 
         // Step 1 -> Step 2 -> Step 3
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         findButtonByText(root, "8h")!!.performClick()
@@ -211,7 +211,7 @@ class OnboardingDialogRobolectricTest {
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         // Step 3 -> Step 4
-        findButtonByText(root, "Continue →")!!.performClick()
+        findButtonByText(root, "Continue")!!.performClick()
         ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
 
         val googleBtn = findByContentDescription(root, "Onboarding Google sign in")

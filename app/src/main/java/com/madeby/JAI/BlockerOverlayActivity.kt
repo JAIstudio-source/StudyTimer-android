@@ -87,6 +87,7 @@ class BlockerOverlayActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        AppBlockerManager.releaseAudioFocus()
         AppBlockerManager.clearCurrentBlocked()
     }
 

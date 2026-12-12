@@ -974,6 +974,17 @@ class FocusPanelBuilder(private val host: MainActivity) {
                 clipToPadding = false
                 background = null // PURE FLOATING BUTTONS - NO CARD!
                 setPadding(0, 0, 0, 0)
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    val easeOut = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+                    layoutTransition = android.animation.LayoutTransition().apply {
+                        setDuration(220L)
+                        setInterpolator(android.animation.LayoutTransition.APPEARING, easeOut)
+                        setInterpolator(android.animation.LayoutTransition.DISAPPEARING, easeOut)
+                        setInterpolator(android.animation.LayoutTransition.CHANGE_APPEARING, easeOut)
+                        setInterpolator(android.animation.LayoutTransition.CHANGE_DISAPPEARING, easeOut)
+                        setAnimateParentHierarchy(false)
+                    }
+                }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT

@@ -8,7 +8,7 @@ import android.os.Build
 class ThemeCoordinator(private val context: Context) {
 
     var activeBgMode = "LIGHT"
-    var uiStyle = "GLASS"
+    var uiStyle = "CLASSIC"
     var bgColor = 0xFFF8FAFC.toInt()
     var boxColor = 0xFFFFFFFF.toInt()
     var textColor = 0xFF0F172A.toInt()
@@ -94,9 +94,9 @@ class ThemeCoordinator(private val context: Context) {
             sharedPrefs.edit()
                 .putString("activeBgMode", if (isSystemDark) "OLED" else "LIGHT")
                 .putBoolean("follow_system_theme", true)
-                .putString("ui_style", "GLASS")
-                .putInt("customHue", 198)
-                .putInt("customPrimary", Color.parseColor("#38BDF8"))
+                .putString("ui_style", "CLASSIC")
+                .putInt("customHue", if (isSystemDark) 213 else 198)
+                .putInt("customPrimary", Color.parseColor(if (isSystemDark) "#60A5FA" else "#38BDF8"))
                 .putInt("customSecondaryHue", 234)
                 .putInt("customSecondary", Color.parseColor("#818CF8"))
                 .apply()
@@ -117,7 +117,7 @@ class ThemeCoordinator(private val context: Context) {
         }
         activeBgMode = storedMode
 
-        uiStyle = sharedPrefs.getString("ui_style", "GLASS")?.takeIf { it != "BUBBLE" } ?: "GLASS"
+        uiStyle = sharedPrefs.getString("ui_style", "CLASSIC")?.takeIf { it != "BUBBLE" } ?: "CLASSIC"
 
         when (activeBgMode) {
             "LIGHT" -> {

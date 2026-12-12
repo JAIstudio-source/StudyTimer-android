@@ -700,6 +700,57 @@ object PyqPracticeSessionHelper {
                 }
                 bodyContainer.addView(showAnsBtn)
 
+                val partRegex = Regex("(?m)(?:^|\\n)\\s*(\\(?(?:i{1,3}|iv|v|vi)\\)|\\d+\\.)\\s+")
+                val partMatches = partRegex.findAll(q.sol).toList()
+                if (partMatches.size >= 2 && !alreadyRevealed) {
+                    val partsRow = LinearLayout(host).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = dp(10) }
+                    }
+                    for (idx in partMatches.indices) {
+                        val label = partMatches[idx].groupValues[1].trim()
+                        val start = partMatches[idx].range.first
+                        val end = if (idx + 1 < partMatches.size) partMatches[idx + 1].range.first else q.sol.length
+                        val partText = q.sol.substring(start, end).trim()
+                        partsRow.addView(Button(host).apply {
+                            text = "Ans $label"
+                            textSize = 11.5f
+                            isAllCaps = false
+                            setTextColor(primary)
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(10).toFloat()
+                                setColor(cardBg)
+                                setStroke(dp(1), strokeColor)
+                            }
+                            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply {
+                                if (idx + 1 < partMatches.size) marginEnd = dp(4)
+                            }
+                            setOnClickListener {
+                                isEnabled = false
+                                val card = LinearLayout(host).apply {
+                                    orientation = LinearLayout.VERTICAL
+                                    background = GradientDrawable().apply {
+                                        cornerRadius = dp(12).toFloat()
+                                        setColor(if (isDark) 0xFF151923.toInt() else 0xFFF8FAFC.toInt())
+                                        setStroke(dp(1), strokeColor)
+                                    }
+                                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                                    layoutParams = LinearLayout.LayoutParams(
+                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT
+                                    ).apply { bottomMargin = dp(6) }
+                                }
+                                appendRichBlock(card, partText, emptyList(), 13)
+                                solutionContainer.addView(card)
+                            }
+                        })
+                    }
+                    bodyContainer.addView(partsRow)
+                }
+
                 selfCheckContainer.addView(TextView(host).apply {
                     text = "SELF-CHECK AFTER REVIEWING"
                     textSize = 10.5f

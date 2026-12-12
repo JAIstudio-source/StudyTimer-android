@@ -171,72 +171,14 @@ class MainActivity : AppCompatActivity() {
         return if (resId > 0) resources.getDimensionPixelSize(resId) else 0
     }
 
-    internal fun loadSessionGoalsFromJson(jsonStr: String): List<SessionGoal> {
-        return try {
-            val array = org.json.JSONArray(jsonStr)
-            val list = mutableListOf<SessionGoal>()
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                val subId = if (obj.has("subjectId") && !obj.isNull("subjectId")) obj.optString("subjectId").takeIf { it.isNotEmpty() } else null
-                val subTopic = if (obj.has("subTopic") && !obj.isNull("subTopic")) obj.optString("subTopic").takeIf { it.isNotEmpty() } else null
-                val daysList = mutableListOf<Int>()
-                val daysArr = obj.optJSONArray("scheduledDays")
-                if (daysArr != null) {
-                    for (d in 0 until daysArr.length()) {
-                        daysList.add(daysArr.getInt(d))
-                    }
-                }
-                list.add(SessionGoal(
-                    id = obj.optString("id", UUID.randomUUID().toString()),
-                    title = obj.optString("title", ""),
-                    note = obj.optString("note", ""),
-                    targetMinutes = obj.optInt("targetMinutes", 0),
-                    completed = obj.optBoolean("completed", false),
-                    checkedAt = obj.optLong("checkedAt", 0L),
-                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                    subjectId = subId,
-                    reminderEnabled = obj.optBoolean("reminderEnabled", false),
-                    reminderHour = obj.optInt("reminderHour", 20),
-                    reminderMinute = obj.optInt("reminderMinute", 0),
-                    subTopic = subTopic,
-                    scheduledDays = daysList
-                ))
-            }
-            list.distinctBy { it.id }
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    internal fun loadSessionGoalsFromJson(jsonStr: String): List<SessionGoal> =
+        PlannerStateManager.parseGoalsJson(jsonStr)
 
     internal fun saveSessionGoalsToJson(goals: List<SessionGoal>) {
-        val array = org.json.JSONArray()
-        for (goal in goals) {
-            val obj = org.json.JSONObject().apply {
-                put("id", goal.id)
-                put("title", goal.title)
-                put("note", goal.note)
-                put("targetMinutes", goal.targetMinutes)
-                put("completed", goal.completed)
-                put("checkedAt", goal.checkedAt)
-                put("createdAt", goal.createdAt)
-                if (goal.subjectId != null) {
-                    put("subjectId", goal.subjectId)
-                }
-                put("reminderEnabled", goal.reminderEnabled)
-                put("reminderHour", goal.reminderHour)
-                put("reminderMinute", goal.reminderMinute)
-                if (goal.subTopic != null) {
-                    put("subTopic", goal.subTopic)
-                }
-                if (goal.scheduledDays.isNotEmpty()) {
-                    val daysArr = org.json.JSONArray()
-                    goal.scheduledDays.forEach { daysArr.put(it) }
-                    put("scheduledDays", daysArr)
-                }
-            }
-            array.put(obj)
-        }
-        getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE).edit().putString("session_goals_json", array.toString()).apply()
+        getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("session_goals_json", PlannerStateManager.serializeGoalsJson(goals))
+            .apply()
         BackupManager(this).markDataModified()
         PlannerStateManager.notifyGoalsChanged()
     }
@@ -976,16 +918,19 @@ class MainActivity : AppCompatActivity() {
             sharedPrefs.edit()
                 .putString("activeBgMode", if (isSystemDark) "OLED" else "LIGHT")
                 .putBoolean("follow_system_theme", true)
-                .putString("ui_style", "GLASS")
+                .putString("ui_style", "CLASSIC")
+                .putString("wallpaper_type", WallpaperManager.TYPE_PRESET)
                 .putString(
-                    "wallpaper_type",
-                    if (isSystemDark) WallpaperManager.TYPE_LIVE_COSMIC else WallpaperManager.TYPE_PRESET
+                    "wallpaper_preset_id",
+                    if (isSystemDark) "wave_midnight_navy" else "soft_baby_blue"
                 )
-                .putString("wallpaper_preset_id", "soft_baby_blue")
                 .putFloat("wallpaper_dim_alpha", 0.0f)
                 .putBoolean("wallpaper_user_set_dim", true)
-                .putInt("customHue", 198)
-                .putInt("customPrimary", Color.parseColor("#38BDF8"))
+                .putInt("customHue", if (isSystemDark) 213 else 198)
+                .putInt(
+                    "customPrimary",
+                    Color.parseColor(if (isSystemDark) "#60A5FA" else "#38BDF8")
+                )
                 .putInt("customSecondaryHue", 234)
                 .putInt("customSecondary", Color.parseColor("#818CF8"))
                 .putString("timer_mode", "SUBJECT")
@@ -1225,13 +1170,11 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("has_seen_app_guide", true).apply()
         }
 
-        // Trigger FTUX interactive 3-step setup on first launch
+        // Trigger FTUX interactive setup immediately on first launch (before timer UI is seen)
         if (!prefs.getBoolean("has_completed_onboarding_v2", false)) {
-            window.decorView.postDelayed({
-                if (!isFinishing && !isDestroyed) {
-                    OnboardingDialogHelper.showOnboardingIfNeeded(this)
-                }
-            }, 500L)
+            if (!isFinishing && !isDestroyed) {
+                OnboardingDialogHelper.showOnboardingIfNeeded(this)
+            }
         }
     }
 
@@ -1275,7 +1218,7 @@ class MainActivity : AppCompatActivity() {
                 studyBottomNavBar.visibility = if (shouldHide) View.GONE else View.VISIBLE
             }
             val panelBottomPadding = if (lastIsThreeButtonNav) {
-                lastNavBottomInset + dp(76)
+                lastNavBottomInset + dp(16)
             } else {
                 dp(16)
             }

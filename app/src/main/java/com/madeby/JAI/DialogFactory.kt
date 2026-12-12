@@ -43,6 +43,20 @@ object DialogFactory {
 
         dialog.setContentView(root)
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            dialog.setOnShowListener {
+                root.alpha = 0f
+                root.scaleX = 0.94f
+                root.scaleY = 0.94f
+                root.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(220L)
+                    .setInterpolator(android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                    .start()
+            }
+        }
         return Pair(dialog, root)
     }
 

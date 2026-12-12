@@ -108,15 +108,16 @@ object UniversalHeaderHelper {
             }
             avatarContainer.addView(avatarImageView)
         } else {
+            val avatarColor = LocalAvatarManager.getGoogleAvatarColor(rawName)
             val avatarCircle = TextView(activity).apply {
                 text = initialLetter
                 textSize = 12f
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(if (isPomoWhite) 0xFF0F172A.toInt() else Color.WHITE)
+                setTextColor(ThemeCoordinator.getContrastColor(avatarColor))
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(LocalAvatarManager.getGoogleAvatarColor(rawName))
+                    setColor(avatarColor)
                 }
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             }
@@ -153,12 +154,16 @@ object UniversalHeaderHelper {
                 gravity = Gravity.CENTER
                 setSingleLine(true)
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                maxWidth = dp((screenWidthDp * 0.42f).toInt().coerceIn(100, 200))
+                maxWidth = dp((screenWidthDp * 0.36f).toInt().coerceIn(88, 170))
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.CENTER
-                )
+                ).apply {
+                    val sideGuard = dp(if (extraRightView != null) 96 else 72)
+                    marginStart = sideGuard
+                    marginEnd = sideGuard
+                }
             }
             headerRoot.addView(titleView)
         }

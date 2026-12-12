@@ -67,6 +67,26 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
         host.recalculateStreak()
 
         if (RemoteConfigManager.isLeaderboardDisabled(host)) {
+            if (showBackButton) {
+                val standaloneHeader = LinearLayout(host).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, 0, 0, dp(10))
+                }
+                val backBtn = ImageView(host).apply {
+                    setImageResource(android.R.drawable.ic_menu_revert)
+                    setColorFilter(host.themeCoordinator.textColor)
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = host.themeCoordinator.createGlassIconBackground(
+                        host.tintedColor(host.themeCoordinator.textColor, 25)
+                    )
+                    contentDescription = "Back"
+                    setOnClickListener { host.navigateToPanel(AppPanel.FOCUS) }
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                }
+                standaloneHeader.addView(backBtn)
+                root.addView(standaloneHeader)
+            }
             val notice = TextView(host).apply {
                 text = "Leaderboard is temporarily paused for maintenance."
                 textSize = 14f
@@ -594,8 +614,19 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
                     if (bitmap != null) {
                         withContext(Dispatchers.Main) {
                             imageView.setImageBitmap(bitmap)
-                            imageView.visibility = View.VISIBLE
-                            baseTextView.visibility = View.GONE
+                            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                                imageView.alpha = 0f
+                                imageView.visibility = View.VISIBLE
+                                imageView.animate()
+                                    .alpha(1f)
+                                    .setDuration(180L)
+                                    .setInterpolator(android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                                    .withEndAction { baseTextView.visibility = View.GONE }
+                                    .start()
+                            } else {
+                                imageView.visibility = View.VISIBLE
+                                baseTextView.visibility = View.GONE
+                            }
                         }
                     }
                 }

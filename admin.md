@@ -43,7 +43,7 @@ Reference for wiring all admin controls into your external Admin Panel (Supabase
 - **Migration:** `database/admin_controls_suite.sql`
 - **App handler:** `CloudSyncManager.applyAdminUserControls`
 - **RPCs (`service_role` only):**
-  - `admin_adjust_leaderboard(p_user_id text, p_study_date date, p_new_seconds int)` — sets `daily_leaderboard.total_seconds` for a specific date.
+  - `admin_adjust_leaderboard(p_user_id text, p_study_date date, p_new_seconds int)` — sets `daily_leaderboard.total_seconds` and `is_admin_adjusted = true` for a specific date. *(Important: any Admin Panel action like "Match Device Log" must set `is_admin_adjusted = true`, otherwise the app's anti-cheat reconciler will revert `total_seconds` back to timer-only seconds when opening the Leaderboard.)*
   - `admin_reset_streak(p_user_id text)` — sets `user_sync_data.admin_streak_reset_at`; app resets `current_streak = 0` on next sync.
   - `admin_set_timed_suspension(p_user_id text, p_hours int, p_reason text)` — sets `ban_until` & `is_banned = true` (`p_hours <= 0` lifts suspension).
 

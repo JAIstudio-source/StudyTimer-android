@@ -325,6 +325,32 @@ object PyqReportDialogHelper {
                 row3.addView(makeMetricCard("Fastest / Slowest", fastSlowText, isLeading = false))
                 contentHolder.addView(row3)
 
+                if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    val easeOut = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+                    row1.alpha = 0f
+                    row1.scaleX = 0.95f
+                    row1.scaleY = 0.95f
+                    row1.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(280L)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+                        .start()
+
+                    listOf(row2, row3).forEachIndexed { idx, row ->
+                        row.alpha = 0f
+                        row.translationY = dp(8).toFloat()
+                        row.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setStartDelay((idx + 1) * 40L)
+                            .setDuration(200L)
+                            .setInterpolator(easeOut)
+                            .start()
+                    }
+                }
+
                 // Concentric Segmented Tab Switcher: Answer Review | Time & Pace
                 val tabRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -577,12 +603,40 @@ object PyqReportDialogHelper {
                             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                             setOnClickListener {
                                 val showing = solHolder.visibility == View.VISIBLE
+                                val animEnabled = android.animation.ValueAnimator.areAnimatorsEnabled()
+                                val easeOut = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
                                 if (showing) {
-                                    solHolder.visibility = View.GONE
                                     text = "View Solution ▾"
+                                    if (animEnabled) {
+                                        solHolder.animate().cancel()
+                                        solHolder.animate()
+                                            .alpha(0f)
+                                            .translationY(-dp(4).toFloat())
+                                            .setDuration(150L)
+                                            .setInterpolator(easeOut)
+                                            .withEndAction {
+                                                solHolder.visibility = View.GONE
+                                                solHolder.alpha = 1f
+                                                solHolder.translationY = 0f
+                                            }
+                                            .start()
+                                    } else {
+                                        solHolder.visibility = View.GONE
+                                    }
                                 } else {
                                     solHolder.visibility = View.VISIBLE
                                     text = "Hide Solution ▴"
+                                    if (animEnabled) {
+                                        solHolder.animate().cancel()
+                                        solHolder.alpha = 0f
+                                        solHolder.translationY = -dp(6).toFloat()
+                                        solHolder.animate()
+                                            .alpha(1f)
+                                            .translationY(0f)
+                                            .setDuration(220L)
+                                            .setInterpolator(easeOut)
+                                            .start()
+                                    }
                                     if (!solLoaded) {
                                         solLoaded = true
                                         if (q.solImgs.isEmpty()) {

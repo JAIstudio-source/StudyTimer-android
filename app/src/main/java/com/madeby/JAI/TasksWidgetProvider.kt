@@ -226,22 +226,26 @@ class TasksWidgetProvider : AppWidgetProvider() {
         val jsonStr = prefs.getString("session_goals_json", "[]") ?: "[]"
 
         try {
-            val array = JSONArray(jsonStr)
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                if (obj.optString("id") == taskId) {
-                    val wasCompleted = obj.optBoolean("completed", false)
-                    val newCompleted = !wasCompleted
-                    obj.put("completed", newCompleted)
-                    if (newCompleted) {
-                        obj.put("checkedAt", System.currentTimeMillis())
-                    } else {
-                        obj.put("checkedAt", 0L)
-                    }
-                    break
-                }
+            val goals = PlannerStateManager.parseGoalsJson(jsonStr).toMutableList()
+            val idx = goals.indexOfFirst { it.id == taskId }
+            if (idx == -1) return
+
+            val currentGoal = goals[idx]
+            val newCompleted = !currentGoal.completed
+            val updatedGoal = currentGoal.copy(
+                completed = newCompleted,
+                checkedAt = if (newCompleted) System.currentTimeMillis() else 0L
+            )
+            goals[idx] = updatedGoal
+
+            prefs.edit().putString("session_goals_json", PlannerStateManager.serializeGoalsJson(goals)).apply()
+            if (updatedGoal.completed) {
+                GoalReminderScheduler.cancelGoalReminder(context, updatedGoal.id)
+            } else if (updatedGoal.reminderEnabled) {
+                GoalReminderScheduler.scheduleGoalReminder(context, updatedGoal)
             }
-            prefs.edit().putString("session_goals_json", array.toString()).apply()
+            PlannerHistoryManager.snapshotToday(context, goals)
+            BackupManager(context).markDataModified()
             PlannerStateManager.notifyGoalsChanged()
         } catch (_: Exception) {
         }

@@ -409,7 +409,12 @@ internal class MainFullscreenHelper(private val host: MainActivity) {
     fun showSystemUI() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             host.window.insetsController?.let { controller ->
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
+                } else {
+                    @Suppress("DEPRECATION")
+                    controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_BARS_BY_TOUCH
+                }
                 controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
             }
         } else {

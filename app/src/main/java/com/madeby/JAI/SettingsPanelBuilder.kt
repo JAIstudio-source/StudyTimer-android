@@ -207,7 +207,7 @@ class SettingsPanelBuilder(private val host: MainActivity) {
 
             val layout = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), 0, dp(16), dp(96))
+                setPadding(dp(16), 0, dp(16), dp(24))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             }
             settingsScrollView.removeAllViews()
