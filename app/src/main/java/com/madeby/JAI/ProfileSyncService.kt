@@ -24,6 +24,47 @@ object ProfileSyncService {
     @Volatile
     private var lastSubmitTimestamp = 0L
     private const val SUBMIT_COOLDOWN_MS = 15_000L
+    private const val MAX_EDITS_PER_DAY = 2
+    private const val PREFS_NAME = "StudyTimerPrefs"
+    private const val KEY_RATE_DATE = "__profile_edit_rate_date__"
+
+    private fun todayKey(): String {
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+    }
+
+    private fun getDailyCount(context: Context, field: String): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val today = todayKey()
+        val savedDate = prefs.getString(KEY_RATE_DATE, null)
+        if (savedDate != today) {
+            prefs.edit()
+                .putString(KEY_RATE_DATE, today)
+                .putInt("__profile_edit_count_name__", 0)
+                .putInt("__profile_edit_count_bio__", 0)
+                .putInt("__profile_edit_count_image__", 0)
+                .apply()
+            return 0
+        }
+        return prefs.getInt("__profile_edit_count_${field}__", 0)
+    }
+
+    fun canEditFieldToday(context: Context, field: String): Boolean {
+        return getDailyCount(context, field) < MAX_EDITS_PER_DAY
+    }
+
+    private fun incrementDailyCounts(context: Context, name: Boolean, bio: Boolean, image: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val today = todayKey()
+        val n = getDailyCount(context, "name") + if (name) 1 else 0
+        val b = getDailyCount(context, "bio") + if (bio) 1 else 0
+        val i = getDailyCount(context, "image") + if (image) 1 else 0
+        prefs.edit()
+            .putString(KEY_RATE_DATE, today)
+            .putInt("__profile_edit_count_name__", n)
+            .putInt("__profile_edit_count_bio__", b)
+            .putInt("__profile_edit_count_image__", i)
+            .apply()
+    }
 
     suspend fun submitProfile(
         context: Context,
@@ -71,6 +112,19 @@ object ProfileSyncService {
 
         val rawUserId = AuthManager.getUserId(context)
         val isLoggedIn = AuthManager.isLoggedIn(context) && !AuthManager.isGuest(context) && !rawUserId.isNullOrBlank()
+
+        if (isLoggedIn) {
+            if (isPhotoChanged && !canEditFieldToday(context, "image")) {
+                LocalAvatarManager.markAvatarPendingUpload(context, false)
+                return@withContext SubmissionResult.NetworkError("You can update your profile photo up to $MAX_EDITS_PER_DAY times per day. Try again tomorrow.")
+            }
+            if (isNameChanged && !canEditFieldToday(context, "name")) {
+                return@withContext SubmissionResult.NetworkError("You can update your display name up to $MAX_EDITS_PER_DAY times per day. Try again tomorrow.")
+            }
+            if (isBioChanged && !canEditFieldToday(context, "bio")) {
+                return@withContext SubmissionResult.NetworkError("You can update your motto up to $MAX_EDITS_PER_DAY times per day. Try again tomorrow.")
+            }
+        }
         val userId = if (!rawUserId.isNullOrBlank()) {
             rawUserId
         } else {
@@ -241,6 +295,9 @@ object ProfileSyncService {
 
         // Step 4: Backend Supabase Edge Function handles Gemini moderation on changed_fields
         // and falls back to Telegram only when uncertain or rate-limited.
+        if (isLoggedIn && (isNameChanged || isBioChanged || isPhotoChanged)) {
+            incrementDailyCounts(context, isNameChanged, isBioChanged, isPhotoChanged)
+        }
         val successMsg = "✓ Profile updated."
 
         return@withContext SubmissionResult.Success(

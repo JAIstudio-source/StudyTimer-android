@@ -630,7 +630,8 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                val bgCol = if (host.themeCoordinator.isDarkMode()) {
+                val isDark = host.themeCoordinator.isDarkMode()
+                val bgCol = if (isDark) {
                     Color.parseColor("#12141C")
                 } else {
                     Color.parseColor("#FFFFFF")
@@ -638,7 +639,11 @@ class LeaderboardPanelBuilder(private val host: MainActivity) {
                 setColor(bgCol)
                 setStroke(
                     dp(if (isCurrent) 2 else 1),
-                    if (isCurrent) host.themeCoordinator.primaryColor else Color.argb(40, 255, 255, 255)
+                    when {
+                        isCurrent -> host.themeCoordinator.primaryColor
+                        isDark -> Color.argb(40, 255, 255, 255)
+                        else -> 0xFFCBD5E1.toInt()
+                    }
                 )
             }
             setPadding(dp(12), dp(10), dp(14), dp(10))

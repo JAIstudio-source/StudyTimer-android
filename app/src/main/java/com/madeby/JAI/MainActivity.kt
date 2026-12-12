@@ -981,7 +981,7 @@ class MainActivity : AppCompatActivity() {
                     "wallpaper_type",
                     if (isSystemDark) WallpaperManager.TYPE_LIVE_COSMIC else WallpaperManager.TYPE_PRESET
                 )
-                .putString("wallpaper_preset_id", "stationery_warm_parchment")
+                .putString("wallpaper_preset_id", "soft_baby_blue")
                 .putFloat("wallpaper_dim_alpha", 0.0f)
                 .putBoolean("wallpaper_user_set_dim", true)
                 .putInt("customHue", 198)

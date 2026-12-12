@@ -163,6 +163,7 @@ object LeaderboardManager {
                 synchronized(cache) {
                     cache[period] = CacheRecord(now, enrichedList)
                 }
+                maybeNotifyDailyRankMilestone(context, period, enrichedList)
                 Result.success(enrichedList)
             } else {
                 val errBody = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
@@ -684,6 +685,7 @@ object LeaderboardManager {
             if (code in 200..299) {
                 clearCache()
                 Log.i(TAG, "Recorded session of $durationSeconds seconds for $userName ($userId)")
+                runCatching { fetchLeaderboard(context, LeaderboardPeriod.DAILY, forceRefresh = true) }
                 true
             } else {
                 Log.w(TAG, "recordStudySession failed with code $code")
@@ -878,6 +880,37 @@ object LeaderboardManager {
             }
         }
         return false
+    }
+
+    private fun maybeNotifyDailyRankMilestone(
+        context: Context,
+        period: LeaderboardPeriod,
+        entries: List<LeaderboardEntry>
+    ) {
+        if (period != LeaderboardPeriod.DAILY) return
+        if (!isParticipating(context)) return
+        if (entries.size < 5) return
+
+        val myEntry = entries.firstOrNull { isCurrentUser(it, context) } ?: return
+        if (myEntry.totalSeconds < 1800) return
+        if (myEntry.rank !in 1..3) return
+
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val prefs = context.getSharedPreferences("StudyTimerPrefs", Context.MODE_PRIVATE)
+        val top1Key = "__notified_lb_top1_${today}__"
+        val top3Key = "__notified_lb_top3_${today}__"
+
+        if (myEntry.rank == 1) {
+            if (!prefs.getBoolean(top1Key, false)) {
+                prefs.edit().putBoolean(top1Key, true).putBoolean(top3Key, true).apply()
+                NotificationHelper.showLeaderboardRankNotification(context, 1)
+            }
+        } else {
+            if (!prefs.getBoolean(top3Key, false)) {
+                prefs.edit().putBoolean(top3Key, true).apply()
+                NotificationHelper.showLeaderboardRankNotification(context, myEntry.rank)
+            }
+        }
     }
 
     /**

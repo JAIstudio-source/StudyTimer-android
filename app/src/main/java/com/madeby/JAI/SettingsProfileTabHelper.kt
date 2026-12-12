@@ -72,6 +72,10 @@ internal class SettingsProfileTabHelper(private val ui: SettingsUiKit) {
             isFocusable = true
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                if (isGoogleAuth && !ProfileSyncService.canEditFieldToday(host, "image")) {
+                    AppToast.show(host, "You can update your profile photo up to 2 times per day.", Toast.LENGTH_LONG)
+                    return@setOnClickListener
+                }
                 ProfileManager.saveDraftForm(
                     host,
                     editNameFieldRef?.text?.toString(),

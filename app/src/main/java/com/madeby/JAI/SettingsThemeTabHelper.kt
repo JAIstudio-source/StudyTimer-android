@@ -680,6 +680,8 @@ internal class SettingsThemeTabHelper(private val ui: SettingsUiKit) {
             val hsv = FloatArray(3)
             Color.colorToHSV(themeCoordinator.primaryColor, hsv)
             progress = hsv[0].toInt()
+            progressDrawable = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            splitTrack = false
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER_VERTICAL
             }
@@ -754,10 +756,11 @@ internal class SettingsThemeTabHelper(private val ui: SettingsUiKit) {
         val displayCard = ui.createSettingsCard()
 
         val wallpaperType = WallpaperManager.getWallpaperType(host)
+
         val activePresetId = WallpaperManager.getActivePresetId(host)
 
         val currentTitle = when (wallpaperType) {
-            WallpaperManager.TYPE_PRESET -> WallpaperManager.getPresetById(host, activePresetId)?.title ?: "Preset Wallpaper"
+            WallpaperManager.TYPE_PRESET -> WallpaperManager.getPresetById(host, activePresetId)?.title ?: "Gradient Wallpaper"
             WallpaperManager.TYPE_STATIC -> "Custom Photo"
             WallpaperManager.TYPE_LIVE_AURORA -> "Aurora Wave (Live)"
             WallpaperManager.TYPE_LIVE_COSMIC -> "Cosmic Stars (Live)"
@@ -803,7 +806,7 @@ internal class SettingsThemeTabHelper(private val ui: SettingsUiKit) {
             WallpaperManager.TYPE_PRESET -> {
                 val preset = WallpaperManager.getPresetById(host, activePresetId)
                 val thumb = if (preset != null) WallpaperManager.loadPresetThumbnail(host, preset) else null
-                if (thumb != null) wpImg.setImageBitmap(thumb) else wpImg.setBackgroundColor(0xFF334155.toInt())
+                if (thumb != null) wpImg.setImageBitmap(thumb) else wpImg.setBackgroundColor(0xFF1E293B.toInt())
             }
             WallpaperManager.TYPE_STATIC -> {
                 val file = WallpaperManager.getCustomWallpaperFile(host)
@@ -868,6 +871,26 @@ internal class SettingsThemeTabHelper(private val ui: SettingsUiKit) {
             host.showWallpaperGalleryDialog()
         }
         displayCard.addView(wallpaperRow)
+        displayCard.addView(ui.createDivider())
+
+        val forceWhiteTimer = sharedPrefs.getBoolean("force_white_timer", false)
+        val forceWhiteSwitch = SwitchMaterial(host).apply {
+            isChecked = forceWhiteTimer
+            setOnCheckedChangeListener { _, isChecked ->
+                HapticFeedbackHelper.performMicroHaptic(host, this)
+                sharedPrefs.edit().putBoolean("force_white_timer", isChecked).apply()
+                host.tabPageCache.clear()
+                host.updateVisualStyles()
+            }
+        }
+        displayCard.addView(
+            ui.createSettingsRow(
+                "",
+                "Force White Timer",
+                "Keep timer digits white on dark wallpapers",
+                forceWhiteSwitch
+            )
+        )
         displayCard.addView(ui.createDivider())
 
         val currentFontId = FontStyleManager.getSelectedFontId(host)

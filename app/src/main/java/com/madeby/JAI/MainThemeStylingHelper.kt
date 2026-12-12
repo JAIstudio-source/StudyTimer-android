@@ -60,8 +60,9 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
         val isWallpaperActive = WallpaperManager.getWallpaperType(host) != "NONE"
         val isBrightUnderTimer = WallpaperManager.isBackgroundUnderTimerBright(host)
         val isBrightSurface = if (isWallpaperActive) isBrightUnderTimer else (isPomoWhite || !themeCoordinator.isDarkMode())
+        val forceWhiteTimer = host.appPrefs.getBoolean("force_white_timer", false) && !isPomoWhite
 
-        val timerColor = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
+        val timerColor = if (forceWhiteTimer) 0xFFFFFFFF.toInt() else if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
         val dynamicBtnTextColor = if (isBrightSurface) 0xFF0F172A.toInt() else 0xFFFFFFFF.toInt()
         val landscapePrimaryBtnTextColor = if (isBrightSurface) 0xFFFFFFFF.toInt() else 0xFF0F172A.toInt()
 
@@ -82,7 +83,11 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
         }
 
         if (host.hasTimerDisplays()) {
-            host.studyTimerDisplay.setShadowLayer(0f, 0f, 0f, 0)
+            if (forceWhiteTimer && isBrightSurface) {
+                host.studyTimerDisplay.setShadowLayer(4f, 0f, 1f, 0x55000000)
+            } else {
+                host.studyTimerDisplay.setShadowLayer(0f, 0f, 0f, 0)
+            }
         }
 
         val applyStatusBadgePill: (String, Int?, Int?) -> Unit = { textValue, customTextColor, customBorderColor ->
@@ -220,7 +225,7 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
                     }
                 }
                 host.studyTimerDisplay.setTextColor(timerColor)
-                host.breakTimerDisplay.setTextColor(if (isBrightSurface) 0xFF475569.toInt() else 0xFFFFFFFF.toInt())
+                host.breakTimerDisplay.setTextColor(if (isBrightSurface && !forceWhiteTimer) 0xFF475569.toInt() else 0xFFFFFFFF.toInt())
                 if (!host.isZenModeActive) {
                     host.breakTimerDisplay.visibility = if (isLandscapeOrientation || host.timerMode == "COUNTDOWN") View.GONE else View.VISIBLE
                 }
@@ -276,7 +281,7 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
                     host.studyTimerDisplay.setTextColor(0xFF64748B.toInt())
                     host.breakTimerDisplay.setTextColor(0xFF000000.toInt())
                 } else {
-                    host.studyTimerDisplay.setTextColor(if (isBrightSurface) 0xFF64748B.toInt() else 0xFFFFFFFF.toInt())
+                    host.studyTimerDisplay.setTextColor(if (isBrightSurface && !forceWhiteTimer) 0xFF64748B.toInt() else 0xFFFFFFFF.toInt())
                     host.breakTimerDisplay.setTextColor(themeCoordinator.secondaryColor)
                 }
                 if (!host.isZenModeActive) host.breakTimerDisplay.visibility = View.VISIBLE
@@ -320,7 +325,7 @@ internal class MainThemeStylingHelper(private val host: MainActivity) {
                 val pauseBorder = if (isBrightSurface) 0x66D97706.toInt() else Color.argb(120, Color.red(pauseAmber), Color.green(pauseAmber), Color.blue(pauseAmber))
                 applyStatusBadgePill(host.getString(R.string.paused), pauseText, pauseBorder)
                 host.studyTimerDisplay.setTextColor(timerColor)
-                host.breakTimerDisplay.setTextColor(if (isBrightSurface) 0xFF475569.toInt() else 0xFFFFFFFF.toInt())
+                host.breakTimerDisplay.setTextColor(if (isBrightSurface && !forceWhiteTimer) 0xFF475569.toInt() else 0xFFFFFFFF.toInt())
                 if (!host.isZenModeActive) {
                     host.breakTimerDisplay.visibility = if (isLandscapeOrientation || (host.timerMode == "COUNTDOWN" && host.currentBreakSeconds == 0L)) View.GONE else View.VISIBLE
                 }

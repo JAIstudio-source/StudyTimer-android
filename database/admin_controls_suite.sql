@@ -32,8 +32,19 @@ drop policy if exists "Allow insert user_reports" on public.user_reports;
 create policy "Allow insert user_reports"
 on public.user_reports
 for insert
-to anon, authenticated
-with check (char_length(trim(reason)) > 0 and char_length(trim(reported_user_id)) > 0);
+to authenticated
+with check (
+    reporter_id = (select auth.uid())::text
+    and char_length(trim(reason)) > 0
+    and char_length(trim(reported_user_id)) > 0
+    and not exists (
+        select 1
+        from public.user_reports r
+        where r.reporter_id = (select auth.uid())::text
+          and r.reported_user_id = user_reports.reported_user_id
+          and r.created_at > now() - interval '24 hours'
+    )
+);
 
 -- 3. Remote Kill Switches / Feature Config
 create table if not exists public.app_remote_config (
@@ -82,6 +93,7 @@ declare
 begin
     update public.daily_leaderboard
     set total_seconds = v_secs,
+        is_admin_adjusted = true,
         updated_at = now()
     where user_id = p_user_id
       and study_date = p_study_date;

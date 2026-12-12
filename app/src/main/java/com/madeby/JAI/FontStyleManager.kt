@@ -59,7 +59,7 @@ object FontStyleManager {
     fun getSelectedFontId(context: Context): String {
         cachedFontId?.let { return it }
         val id = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(PREF_KEY_FONT, "sans_medium") ?: "sans_medium"
+            .getString(PREF_KEY_FONT, "serif_bold") ?: "serif_bold"
         cachedFontId = id
         return id
     }

@@ -1,11 +1,17 @@
 package com.madeby.JAI
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 object NotificationHelper {
 
@@ -35,6 +41,7 @@ object NotificationHelper {
     const val NOTIFICATION_ID_LECTURE = 1008
     const val NOTIFICATION_ID_FESTIVAL = 1009
     const val NOTIFICATION_ID_MILESTONE = 1010
+    const val NOTIFICATION_ID_LEADERBOARD_RANK = 1011
 
     /**
      * Initializes all app notification channels (Android O+) and cleans up legacy duplicates.
@@ -94,5 +101,49 @@ object NotificationHelper {
                 nm.createNotificationChannel(channel)
             }
         }
+    }
+
+    fun showLeaderboardRankNotification(context: Context, rank: Int) {
+        if (rank !in 1..3) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        createAllNotificationChannels(context)
+
+        val openPending = PendingIntent.getActivity(
+            context,
+            NOTIFICATION_ID_LEADERBOARD_RANK,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = if (rank == 1) {
+            "🏆 You're #1 on Today's Leaderboard!"
+        } else {
+            "🥉 You're in the Top 3 Today!"
+        }
+        val body = if (rank == 1) {
+            "You just took the top spot today. Keep the focus going!"
+        } else {
+            "You're currently #$rank on today's leaderboard. Great consistency!"
+        }
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_MILESTONES)
+            .setSmallIcon(R.drawable.ic_flame)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openPending)
+            .build()
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        nm.notify(NOTIFICATION_ID_LEADERBOARD_RANK, notif)
     }
 }

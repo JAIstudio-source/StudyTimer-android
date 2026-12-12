@@ -970,6 +970,8 @@ class FocusPanelBuilder(private val host: MainActivity) {
             controlActionContainer = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
+                clipChildren = false
+                clipToPadding = false
                 background = null // PURE FLOATING BUTTONS - NO CARD!
                 setPadding(0, 0, 0, 0)
                 layoutParams = LinearLayout.LayoutParams(

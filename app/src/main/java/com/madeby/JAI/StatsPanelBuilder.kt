@@ -702,7 +702,10 @@ class StatsPanelBuilder(private val host: MainActivity) {
                 content.addView(heatmapCard)
             }
 
-            // Study Report Card placed directly below Consistency Heatmap
+            // Compact PYQ Practice & History card placed above Study Report Card
+            PyqHistorySectionHelper.buildOverviewSection(host, content)
+
+            // Study Report Card placed below PYQ Practice
             val exportCard = LinearLayout(host).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -758,9 +761,10 @@ class StatsPanelBuilder(private val host: MainActivity) {
             })
             content.addView(exportCard)
         }
-
-        // Compact PYQ Practice & History card at the bottom of Overview
-        PyqHistorySectionHelper.buildOverviewSection(host, content)
+        if (!hasAnySessions) {
+            // Compact PYQ Practice & History card at the bottom when no study sessions exist yet
+            PyqHistorySectionHelper.buildOverviewSection(host, content)
+        }
     }
 
     internal fun invalidateStatsCache() {

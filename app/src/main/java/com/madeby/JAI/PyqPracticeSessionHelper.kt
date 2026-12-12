@@ -981,6 +981,111 @@ object PyqPracticeSessionHelper {
             }
         }
 
+        var isExitDialogShowing = false
+        fun showExitPromptDialog() {
+            if (isExitDialogShowing) return
+            isExitDialogShowing = true
+
+            val exitDialog = Dialog(host)
+            exitDialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            exitDialog.setOnDismissListener { isExitDialogShowing = false }
+
+            val exitRoot = LinearLayout(host).apply {
+                orientation = LinearLayout.VERTICAL
+                background = theme.createDialogBackground(24f)
+                setPadding(dp(20), dp(20), dp(20), dp(18))
+            }
+
+            exitRoot.addView(TextView(host).apply {
+                text = "Leave PYQ Practice?"
+                textSize = 17f
+                typeface = theme.getAppTypeface(isBold = true)
+                setTextColor(textColor)
+                setPadding(0, 0, 0, dp(6))
+            })
+
+            exitRoot.addView(TextView(host).apply {
+                text = "Your current progress isn't saved yet. Finish & save your session, or leave without saving?"
+                textSize = 13f
+                setTextColor(subColor)
+                setPadding(0, 0, 0, dp(16))
+            })
+
+            exitRoot.addView(Button(host).apply {
+                text = "Finish & Leave"
+                setTextColor(theme.getContrastTextColorFor(primary))
+                textSize = 13.5f
+                typeface = theme.getAppTypeface(isBold = true)
+                background = theme.createButtonBackground(primary)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(44)
+                ).apply { setMargins(0, 0, 0, dp(8)) }
+                setOnClickListener {
+                    exitDialog.dismiss()
+                    finalizeAndExit()
+                }
+            })
+
+            exitRoot.addView(Button(host).apply {
+                text = "Leave Without Saving"
+                setTextColor(0xFFEF4444.toInt())
+                textSize = 13.5f
+                typeface = theme.getAppTypeface(isBold = true)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(0x1AEF4444)
+                    setStroke(dp(1), 0x66EF4444)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(42)
+                ).apply { setMargins(0, 0, 0, dp(8)) }
+                setOnClickListener {
+                    exitDialog.dismiss()
+                    dialog.dismiss()
+                }
+            })
+
+            exitRoot.addView(Button(host).apply {
+                text = "Continue Practice"
+                setTextColor(textColor)
+                textSize = 13f
+                typeface = theme.getAppTypeface(isBold = true)
+                background = theme.createGlassChip(host.tintedColor(textColor, 28), 14f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(42)
+                )
+                setOnClickListener { exitDialog.dismiss() }
+            })
+
+            exitDialog.setContentView(exitRoot)
+            exitDialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.CENTER)
+                setLayout(
+                    (host.resources.displayMetrics.widthPixels * 0.88f).toInt(),
+                    WindowManager.LayoutParams.WRAP_CONTENT
+                )
+            }
+            exitDialog.show()
+        }
+
+        dialog.setCancelable(false)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+                event.action == android.view.KeyEvent.ACTION_UP &&
+                !event.isCanceled
+            ) {
+                showExitPromptDialog()
+                true
+            } else {
+                keyCode == android.view.KeyEvent.KEYCODE_BACK
+            }
+        }
+
         renderQuestion()
         dialog.setContentView(root)
         dialog.window?.let { win ->

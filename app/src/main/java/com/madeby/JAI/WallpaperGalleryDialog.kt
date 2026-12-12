@@ -142,7 +142,6 @@ object WallpaperGalleryDialog {
         contentLayout.addView(createSectionTitle("LIVE AMBIENT", "Animated background motion"))
 
         val activeType = WallpaperManager.getWallpaperType(context)
-        val activePresetId = WallpaperManager.getActivePresetId(context)
         val cardCornerRadius = activity.dp(14).toFloat()
 
         // Excludes Amber Video / Amber Hearth completely per requirement
@@ -302,14 +301,13 @@ object WallpaperGalleryDialog {
         contentLayout.addView(liveRowScroll)
 
         // ==========================================
-        // SECTION 2: PRESET PHOTO WALLPAPERS (Robust Weighted Rows - 100% Guaranteed Visibility)
+        // SECTION 2: SLICED GRADIENT WALLPAPERS
         // ==========================================
         val presets = WallpaperManager.getPresetCatalog(context)
-        contentLayout.addView(createSectionTitle("WALLPAPERS (${presets.size})", "Tap to preview and apply"))
+        val activePresetId = WallpaperManager.getActivePresetId(context)
+        contentLayout.addView(createSectionTitle("GRADIENTS (${presets.size})", "Tap to preview and apply"))
 
-        // Chunk into rows of 3 to avoid GridLayout collapsing bugs across OEMs
-        val chunkedPresets = presets.chunked(3)
-        chunkedPresets.forEach { rowItems ->
+        presets.chunked(3).forEach { rowItems ->
             val rowLayout = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
@@ -331,15 +329,13 @@ object WallpaperGalleryDialog {
                     background = GradientDrawable().apply {
                         cornerRadius = cardCornerRadius
                         setColor(0xFF1E293B.toInt())
-                        if (isSelected) {
-                            setStroke(activity.dp(2), themeCoordinator.primaryColor)
-                        } else {
-                            setStroke(activity.dp(1), 0x22FFFFFF)
-                        }
+                        setStroke(
+                            activity.dp(if (isSelected) 2 else 1),
+                            if (isSelected) themeCoordinator.primaryColor else 0x22FFFFFF
+                        )
                     }
                 }
 
-                // Image Preview
                 val previewImage = ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
                     layoutParams = FrameLayout.LayoutParams(
@@ -347,15 +343,10 @@ object WallpaperGalleryDialog {
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
                     val thumb = WallpaperManager.loadPresetThumbnail(context, preset)
-                    if (thumb != null) {
-                        setImageBitmap(thumb)
-                    } else {
-                        setBackgroundColor(0xFF334155.toInt())
-                    }
+                    if (thumb != null) setImageBitmap(thumb) else setBackgroundColor(0xFF334155.toInt())
                 }
                 cardContainer.addView(previewImage)
 
-                // Gradient scrim at bottom for text readability
                 val scrimOverlay = View(context).apply {
                     background = GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,
@@ -370,7 +361,6 @@ object WallpaperGalleryDialog {
                 }
                 cardContainer.addView(scrimOverlay)
 
-                // Text label overlay
                 val labelLayout = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.BOTTOM
@@ -381,7 +371,6 @@ object WallpaperGalleryDialog {
                     ).apply {
                         gravity = Gravity.BOTTOM
                     }
-
                     addView(TextView(context).apply {
                         text = preset.title
                         textSize = 11f
@@ -399,7 +388,6 @@ object WallpaperGalleryDialog {
                 }
                 cardContainer.addView(labelLayout)
 
-                // Selection Checkmark Chip (Top-Right)
                 val checkBadge = TextView(context).apply {
                     text = "✓"
                     textSize = 10f
@@ -424,7 +412,6 @@ object WallpaperGalleryDialog {
                     activeCheckBadge = checkBadge
                 }
 
-                // Row weighted layout params
                 cardContainer.layoutParams = LinearLayout.LayoutParams(
                     0,
                     activity.dp(136),
@@ -433,11 +420,14 @@ object WallpaperGalleryDialog {
                     setMargins(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
                 }
 
-                // Click listener to select preset
                 cardContainer.setOnClickListener {
                     cardContainer.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
 
-                    // Update previous active selection UI
+                    activeShaderBorder?.background = GradientDrawable().apply {
+                        cornerRadius = cardCornerRadius
+                        setColor(Color.TRANSPARENT)
+                        setStroke(activity.dp(1), 0x33FFFFFF)
+                    }
                     activeBorderCard?.background = GradientDrawable().apply {
                         cornerRadius = cardCornerRadius
                         setColor(0xFF1E293B.toInt())
@@ -445,17 +435,16 @@ object WallpaperGalleryDialog {
                     }
                     activeCheckBadge?.visibility = View.GONE
 
-                    // Set new active selection UI
                     cardContainer.background = GradientDrawable().apply {
                         cornerRadius = cardCornerRadius
                         setColor(0xFF1E293B.toInt())
                         setStroke(activity.dp(2), themeCoordinator.primaryColor)
                     }
                     checkBadge.visibility = View.VISIBLE
+                    activeShaderBorder = null
                     activeBorderCard = cardContainer
                     activeCheckBadge = checkBadge
 
-                    // Apply preset
                     WallpaperManager.setActivePreset(context, preset.id)
                     if (!WallpaperManager.hasUserCustomDimAlpha(context)) {
                         WallpaperManager.setWallpaperDimAlpha(context, preset.recommendedDim, isUserExplicit = false)
@@ -468,16 +457,13 @@ object WallpaperGalleryDialog {
                 rowLayout.addView(cardContainer)
             }
 
-            // Fill remaining columns if last row has fewer than 3 items
             if (rowItems.size < 3) {
-                val missing = 3 - rowItems.size
-                for (i in 0 until missing) {
-                    val spacer = View(context).apply {
+                for (i in 0 until (3 - rowItems.size)) {
+                    rowLayout.addView(View(context).apply {
                         layoutParams = LinearLayout.LayoutParams(0, 0, 1f).apply {
                             setMargins(activity.dp(4), activity.dp(4), activity.dp(4), activity.dp(4))
                         }
-                    }
-                    rowLayout.addView(spacer)
+                    })
                 }
             }
 
@@ -497,14 +483,16 @@ object WallpaperGalleryDialog {
             )
         }
 
+        val isDark = themeCoordinator.isDarkMode()
+
         fun createActionTile(@androidx.annotation.DrawableRes iconRes: Int, title: String, onClick: () -> Unit): LinearLayout {
             return LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     cornerRadius = activity.dp(14).toFloat()
-                    setColor(0x14FFFFFF)
-                    setStroke(activity.dp(1), 0x22FFFFFF)
+                    setColor(if (isDark) 0x14FFFFFF else 0x0F0F172A)
+                    setStroke(activity.dp(1), if (isDark) 0x22FFFFFF else 0x260F172A)
                 }
                 setPadding(activity.dp(12), activity.dp(12), activity.dp(12), activity.dp(12))
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -602,6 +590,11 @@ object WallpaperGalleryDialog {
             max = 100
             progress = initialPercent.coerceIn(0, 100)
             splitTrack = false
+            progressTintList = android.content.res.ColorStateList.valueOf(themeCoordinator.primaryColor)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (isDark) 0x44FFFFFF else 0x330F172A
+            )
+            thumbTintList = android.content.res.ColorStateList.valueOf(themeCoordinator.primaryColor)
             setPadding(activity.dp(12), activity.dp(10), activity.dp(12), activity.dp(10))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {

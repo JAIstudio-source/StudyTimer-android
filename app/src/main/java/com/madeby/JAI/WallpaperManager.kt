@@ -13,7 +13,6 @@ import android.widget.ImageView
 import org.json.JSONArray
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
 
 data class WallpaperPreset(
     val id: String,
@@ -46,27 +45,10 @@ object WallpaperManager {
     private val thumbCache = mutableMapOf<String, Bitmap>()
     private var cachedPresetBitmap: Pair<String, Bitmap>? = null
 
-    // Fallback preset list in case JSON parsing fails
-    private val DEFAULT_PRESETS = listOf(
-        WallpaperPreset("wonderful_sky", "Wonderful Sky", "Sky", "wallpapers/wonderful_sky.webp", "wallpapers/thumbs/wonderful_sky.webp", 0.45f),
-        WallpaperPreset("tranquil_water", "Tranquil Water", "Minimal", "wallpapers/tranquil_water.webp", "wallpapers/thumbs/tranquil_water.webp", 0.45f),
-        WallpaperPreset("bright_day", "Bright Day", "Nature", "wallpapers/bright_day.webp", "wallpapers/thumbs/bright_day.webp", 0.50f),
-        WallpaperPreset("tokyo_mountain", "Tokyo Mountain", "Landscape", "wallpapers/tokyo_mountain.webp", "wallpapers/thumbs/tokyo_mountain.webp", 0.40f),
-        WallpaperPreset("dark_night", "Dark Night Sky", "Astronomy", "wallpapers/dark_night.webp", "wallpapers/thumbs/dark_night.webp", 0.35f),
-        WallpaperPreset("cozy_cat", "Cozy Cat", "Lofi & Chill", "wallpapers/cozy_cat.webp", "wallpapers/thumbs/cozy_cat.webp", 0.40f),
-        WallpaperPreset("stationery_textured_linen", "Textured Linen", "Minimalist Desk", "wallpapers/stationery_textured_linen.webp", "wallpapers/thumbs/stationery_textured_linen.webp", 0.45f),
-        WallpaperPreset("stationery_dot_journal", "Dot Journal", "Minimalist Desk", "wallpapers/stationery_dot_journal.webp", "wallpapers/thumbs/stationery_dot_journal.webp", 0.45f),
-        WallpaperPreset("stationery_graph_notebook", "Graph Notebook", "Minimalist Desk", "wallpapers/stationery_graph_notebook.webp", "wallpapers/thumbs/stationery_graph_notebook.webp", 0.50f),
-        WallpaperPreset("stationery_nordic_mint", "Nordic Mint", "Minimalist Desk", "wallpapers/stationery_nordic_mint.webp", "wallpapers/thumbs/stationery_nordic_mint.webp", 0.40f),
-        WallpaperPreset("stationery_warm_parchment", "Warm Parchment", "Minimalist Desk", "wallpapers/stationery_warm_parchment.webp", "wallpapers/thumbs/stationery_warm_parchment.webp", 0.45f),
-        WallpaperPreset("stationery_blueprint", "Blueprint Grid", "Minimalist Desk", "wallpapers/stationery_blueprint.webp", "wallpapers/thumbs/stationery_blueprint.webp", 0.45f)
-    )
-
     fun getWallpaperType(context: Context): String {
         val type = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_WALLPAPER_TYPE, TYPE_PRESET) ?: TYPE_PRESET
-        // Graceful migration: remove deprecated unappealing Amber theme
-        if (type == TYPE_LIVE_AMBER_GLOW) {
+        if (type == TYPE_LIVE_AMBER_GLOW || type == "GRADIENT") {
             setWallpaperType(context, TYPE_PRESET)
             return TYPE_PRESET
         }
@@ -90,13 +72,8 @@ object WallpaperManager {
     }
 
     fun getActivePresetId(context: Context): String {
-        val id = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PRESET_ID, "stationery_warm_parchment") ?: "stationery_warm_parchment"
-        if (id == "studying_desk") {
-            setActivePreset(context, "stationery_nordic_mint")
-            return "stationery_nordic_mint"
-        }
-        return id
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PRESET_ID, "soft_baby_blue") ?: "soft_baby_blue"
     }
 
     fun setActivePreset(context: Context, presetId: String) {
@@ -137,16 +114,16 @@ object WallpaperManager {
                     WallpaperPreset(
                         id = obj.getString("id"),
                         title = obj.getString("title"),
-                        category = obj.optString("category", "General"),
+                        category = obj.optString("category", "Gradient"),
                         assetPath = obj.getString("assetPath"),
                         thumbAssetPath = obj.getString("thumbAssetPath"),
-                        recommendedDim = obj.optDouble("recommendedDim", 0.45).toFloat()
+                        recommendedDim = obj.optDouble("recommendedDim", 0.35).toFloat()
                     )
                 )
             }
-            if (list.isNotEmpty()) list else DEFAULT_PRESETS
+            list
         } catch (_: Exception) {
-            DEFAULT_PRESETS
+            emptyList()
         }
     }
 
@@ -156,7 +133,6 @@ object WallpaperManager {
 
     fun loadPresetThumbnail(context: Context, preset: WallpaperPreset): Bitmap? {
         thumbCache[preset.id]?.let { return it }
-        // 1. Attempt loading dedicated thumbnail with BufferedInputStream for reliable WebP decoding
         try {
             val stream = java.io.BufferedInputStream(context.assets.open(preset.thumbAssetPath))
             val bm = BitmapFactory.decodeStream(stream)
@@ -166,8 +142,6 @@ object WallpaperManager {
                 return bm
             }
         } catch (_: Exception) {}
-
-        // 2. Reliable fallback: decode downsampled full asset image
         return try {
             val stream = java.io.BufferedInputStream(context.assets.open(preset.assetPath))
             val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
@@ -187,7 +161,6 @@ object WallpaperManager {
         if (cached != null && cached.first == presetId) {
             return cached.second
         }
-
         val preset = getPresetById(context, presetId) ?: return null
         return try {
             val stream = java.io.BufferedInputStream(context.assets.open(preset.assetPath))
@@ -503,8 +476,7 @@ object WallpaperManager {
         val hasWallpaper = type != TYPE_NONE
 
         if (type == TYPE_PRESET) {
-            val presetId = getActivePresetId(context)
-            val bm = loadPresetBitmap(context, presetId)
+            val bm = loadPresetBitmap(context, getActivePresetId(context))
             if (bm != null) {
                 val iv = ImageView(context).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
@@ -568,9 +540,7 @@ object WallpaperManager {
         val sampleBitmap: Bitmap? = when (type) {
             TYPE_PRESET -> {
                 val preset = getPresetById(context, getActivePresetId(context))
-                if (preset != null) {
-                    loadPresetThumbnail(context, preset)
-                } else null
+                if (preset != null) loadPresetThumbnail(context, preset) else null
             }
             TYPE_STATIC -> {
                 val file = getCustomWallpaperFile(context)

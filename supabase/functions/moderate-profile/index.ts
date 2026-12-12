@@ -16,6 +16,24 @@ const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const decisionCache = new Map<string, { decision: Decision; expiresAt: number }>();
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
+// Backend per-user daily moderation guard (protects Gemini free tier from modified APKs)
+const userDailyModCount = new Map<string, { date: string; count: number }>();
+const MAX_DAILY_MOD_CALLS_PER_USER = 6;
+
+function checkAndIncrementUserDailyGuard(userId: string): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  const entry = userDailyModCount.get(userId);
+  if (!entry || entry.date !== today) {
+    userDailyModCount.set(userId, { date: today, count: 1 });
+    return true;
+  }
+  if (entry.count >= MAX_DAILY_MOD_CALLS_PER_USER) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
 const RESERVED_NAMES = [
   "admin",
   "administrator",
@@ -415,6 +433,22 @@ serve(async (req) => {
     }
 
     if (Object.keys(fieldsForGemini).length > 0) {
+      if (!checkAndIncrementUserDailyGuard(userId)) {
+        const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+        await supabase
+          .from("user_sync_data")
+          .update({
+            profile_status: "rejected",
+            user_name: oldName,
+            profile_image_uri: oldAvatar,
+            updated_at: Date.now(),
+          })
+          .eq("user_id", userId);
+        return new Response(JSON.stringify({ status: "rate_limited" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       const aiResults = await moderateWithGemini(fieldsForGemini);
       for (const [k, d] of Object.entries(aiResults) as Array<[FieldKey, Decision]>) {
         decisions[k] = d;
@@ -492,6 +526,18 @@ serve(async (req) => {
 
     if (lbError) {
       console.warn("Non-fatal: failed to update daily_leaderboard:", lbError.message);
+    }
+
+    // Delete replaced avatar from Supabase Storage so the 1 GB free bucket does not bloat
+    if (decisions.image === "approve" && oldAvatar && oldAvatar !== finalAvatar) {
+      const marker = "/storage/v1/object/public/avatars/";
+      const idx = oldAvatar.indexOf(marker);
+      if (idx !== -1) {
+        const oldFileName = decodeURIComponent(oldAvatar.slice(idx + marker.length).split("?")[0]);
+        if (oldFileName) {
+          await supabase.storage.from("avatars").remove([oldFileName]).catch(() => {});
+        }
+      }
     }
 
     await sendTelegramActionLog(userId, userEmail, changedFields, decisions, {

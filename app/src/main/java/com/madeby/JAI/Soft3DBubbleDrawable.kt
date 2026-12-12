@@ -50,12 +50,13 @@ class Soft3DBubbleDrawable(
         val pressedOffset = if (isPressed) elevationPx * 0.4f else 0f
         val currentElevation = if (isPressed) elevationPx * 0.2f else elevationPx
 
-        // 1. Soft Ambient Drop Shadow (Dark depth underneath)
+        // 1. Soft Ambient Drop Shadow (Keep inside bounds so bottom edge is never clipped)
+        val bodyBottom = bounds.bottom.toFloat() - (elevationPx - pressedOffset)
         val shadowRect = RectF(
             bounds.left + 2f,
             bounds.top + currentElevation,
             bounds.right - 2f,
-            bounds.bottom + currentElevation * 1.1f
+            bodyBottom + currentElevation
         )
         val shadowBaseAlpha = if (isDarkBg) 70 else 30
         shadowPaint.color = Color.argb((shadowBaseAlpha * currentAlpha) / 255, 0, 0, 0)
@@ -66,7 +67,7 @@ class Soft3DBubbleDrawable(
             bounds.left.toFloat(),
             bounds.top.toFloat() + pressedOffset,
             bounds.right.toFloat(),
-            bounds.bottom.toFloat() - (elevationPx - pressedOffset)
+            bodyBottom
         )
 
         val lightTop = blendColor(baseColor, Color.WHITE, if (isPressed) 0.08f else 0.22f)

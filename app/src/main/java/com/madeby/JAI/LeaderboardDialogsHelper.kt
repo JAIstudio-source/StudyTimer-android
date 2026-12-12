@@ -356,6 +356,11 @@ internal class LeaderboardDialogsHelper(
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
+                    val (eligible, msg) = UserReportHelper.checkReportEligibility(host, entry.userId)
+                    if (!eligible) {
+                        AppToast.show(host, msg ?: "Cannot report right now")
+                        return@setOnClickListener
+                    }
                     dialog.dismiss()
                     showReportReasonDialog(entry)
                 }
@@ -375,13 +380,126 @@ internal class LeaderboardDialogsHelper(
     }
 
     private fun showReportReasonDialog(entry: LeaderboardEntry) {
-        val reasons = arrayOf("Inappropriate Name", "Inappropriate Photo", "Cheating / Fake Hours", "Spam / Harassment")
-        android.app.AlertDialog.Builder(host)
-            .setTitle("Report ${entry.userName}")
-            .setItems(reasons) { _, which ->
-                val chosen = reasons[which]
+        val reasons = listOf("Inappropriate Name", "Inappropriate Photo", "Cheating / Fake Hours", "Spam")
+        val dialog = android.app.Dialog(host)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+
+        val root = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            background = host.themeCoordinator.createDialogBackground(26f)
+            setPadding(dp(20), dp(20), dp(20), dp(18))
+        }
+
+        root.addView(TextView(host).apply {
+            text = "Report ${entry.userName}"
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(host.themeCoordinator.textColor)
+            setPadding(0, 0, 0, dp(4))
+        })
+
+        root.addView(TextView(host).apply {
+            text = "Select a reason for reporting this profile."
+            textSize = 12.5f
+            alpha = 0.65f
+            setTextColor(host.themeCoordinator.textColor)
+            setPadding(0, 0, 0, dp(14))
+        })
+
+        var selectedReason: String? = null
+        val reasonViews = mutableListOf<Pair<String, TextView>>()
+        lateinit var reportBtn: Button
+
+        fun refreshSelectionUI() {
+            val hasSelection = selectedReason != null
+            reportBtn.isEnabled = hasSelection
+            reportBtn.alpha = if (hasSelection) 1f else 0.45f
+            for ((r, tv) in reasonViews) {
+                val isSelected = (r == selectedReason)
+                tv.typeface = Typeface.create("sans-serif-medium", if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                tv.setTextColor(if (isSelected) Color.parseColor("#EF4444") else host.themeCoordinator.textColor)
+                tv.background = if (isSelected) {
+                    android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(0x22EF4444)
+                        setStroke((1.5f * host.resources.displayMetrics.density).toInt(), Color.parseColor("#EF4444"))
+                    }
+                } else {
+                    host.themeCoordinator.createGlassChip(
+                        host.tintedColor(host.themeCoordinator.textColor, 22),
+                        12f
+                    )
+                }
+            }
+        }
+
+        for (reason in reasons) {
+            val reasonView = TextView(host).apply {
+                text = reason
+                textSize = 14f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(host.themeCoordinator.textColor)
+                background = host.themeCoordinator.createGlassChip(
+                    host.tintedColor(host.themeCoordinator.textColor, 22),
+                    12f
+                )
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(0, 0, 0, dp(8))
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    selectedReason = reason
+                    refreshSelectionUI()
+                }
+            }
+            reasonViews.add(reason to reasonView)
+            root.addView(reasonView)
+        }
+
+        val btnRow = LinearLayout(host).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, dp(8), 0, 0)
+            }
+        }
+
+        btnRow.addView(Button(host).apply {
+            text = "Cancel"
+            setTextColor(host.themeCoordinator.textColor)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = host.themeCoordinator.createGlassChip(
+                host.tintedColor(host.themeCoordinator.textColor, 28),
+                12f
+            )
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                marginEnd = dp(8)
+            }
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        reportBtn = Button(host).apply {
+            text = "Report"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            background = host.themeCoordinator.createButtonBackground(Color.parseColor("#EF4444"))
+            isEnabled = false
+            alpha = 0.45f
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
+            setOnClickListener {
+                val chosen = selectedReason ?: return@setOnClickListener
+                dialog.dismiss()
                 CoroutineScope(Dispatchers.IO).launch {
-                    val ok = UserReportHelper.submitReport(
+                    val result = UserReportHelper.submitReport(
                         context = host,
                         reportedUserId = entry.userId,
                         reportedName = entry.userName,
@@ -389,15 +507,24 @@ internal class LeaderboardDialogsHelper(
                         reason = chosen
                     )
                     withContext(Dispatchers.Main) {
-                        AppToast.show(
-                            host,
-                            if (ok) "Report submitted. Thank you." else "Could not submit report. Try again later."
-                        )
+                        AppToast.show(host, result.message)
                     }
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        btnRow.addView(reportBtn)
+        root.addView(btnRow)
+
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.CENTER)
+            setLayout(
+                (host.resources.displayMetrics.widthPixels * 0.88f).toInt(),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        dialog.show()
     }
 
     fun showComparisonDialog(

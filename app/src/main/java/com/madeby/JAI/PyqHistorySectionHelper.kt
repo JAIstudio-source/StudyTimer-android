@@ -368,11 +368,18 @@ object PyqHistorySectionHelper {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         topRow.addView(TextView(host).apply {
-            text = "All (${sessions.size})"
-            textSize = 12f
+            text = "View All"
+            textSize = 11.5f
             typeface = theme.getAppTypeface(isBold = true)
-            setTextColor(primary)
-            setPadding(dp(8), dp(2), 0, dp(2))
+            setTextColor(ThemeCoordinator.getContrastColor(primary))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(primary)
+            }
+            setPaddingRelative(dp(12), dp(6), dp(12), dp(6))
+            isClickable = true
+            isFocusable = true
+            PyqUiPolish.attachPressScale(this)
             setOnClickListener { showAllSessionsDialog(host) }
         })
         card.addView(topRow)
