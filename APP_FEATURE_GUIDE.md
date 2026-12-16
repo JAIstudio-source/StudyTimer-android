@@ -41,8 +41,9 @@ The app is built as a single `MainActivity` with programmatic view building (no 
      * *Feature:* **Tied to custom subject colors!** Each subject in `SubjectTagManager` has an assigned color Hex. The pill border/tint reflects the active subject's color. Tapping opens `SubjectDialogHelper.showSubjectPickerDialog()`.
    * **Chapter / Sub-Topic Pill:** Displays selected sub-topic/chapter (e.g. "📖 Chapters ▾").
      * Tapping opens `SubjectDialogHelper.showSubTopicPickerDialog()`.
-   * **Timer Mode Pill:** Displays current mode (e.g. `Subject Wise`, `Pomodoro 25m`, `Stopwatch`, `Lecture`).
+   * **Timer Mode Pill:** Displays current mode (e.g. `Pomodoro 25m`, `Stopwatch`, `Lecture`, `PYQ Practice`).
      * Tapping opens `TimerModeBottomSheet`.
+     * Includes **App Blocker** (`AppBlockerManager`) and **Ambient Audio** (`StudyAudioManager`) controls.
    * **Active Goal Pill:** If a Planner goal is active, shows the active goal title with a quick clear button.
 3. **Status Badge (`statusBadge`):**
    * Dynamic pill displaying current state:
@@ -70,12 +71,13 @@ The app is built as a single `MainActivity` with programmatic view building (no 
 ### Feature Breakdown:
 * **Planner Segments / Views:**
   * Today's Plan & Checklist (Tasks / Chapters with subject tags, priority badges, estimates).
+  * Weekly Goal Matrix (`showPlannerMatrixDialog`) synced with `MatrixGoalWidgetProvider` and `TasksWidgetProvider`.
   * Day Timeline (24-hour visual block view of scheduled study sessions and lectures).
   * History & Completion log.
 * **Integrations:**
   * Quick-add task / event modal.
-  * Lecture schedule synchronization.
-  * Direct linking of planner tasks to the timer session.
+  * Lecture schedule synchronization & Exam Countdown.
+  * Direct linking of planner tasks to the timer session & 3 Home Screen Widgets (`Study`, `Tasks`, `Matrix Goal`).
 
 ---
 
@@ -108,8 +110,8 @@ The app is built as a single `MainActivity` with programmatic view building (no 
 
 ## 6. Theming & Personalization Engine
 
-* **Themes (`ThemeCoordinator.kt`):**
-  * Support for OLED Black, Midnight Navy, Deep Carbon, Glassmorphic, Soft 3D Bubble, and Pure White Pomodoro mode.
+* **Themes (`ThemeCoordinator.kt` / `SettingsThemeTabHelper.kt`):**
+  * Support for `Dark (OLED)`, `Light`, and `Follow System`, with `Glass` vs `Flat` card styles, custom accent palettes, and bundled `.webp` wallpapers.
 * **Dynamic Typography (`FontStyleManager.kt`):**
   * Built-in multi-font engine! Users can choose their preferred typeface family in Settings:
     * *Modern Sans:* System Default, Sans Medium, Sans Condensed, Sans Heavy, Sans Minimal, Ultra Thin.

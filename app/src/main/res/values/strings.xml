@@ -1,4 +1,4 @@
-<resources>
+﻿<resources>
     <string name="app_name">StudyTimer</string>
 
     <!-- Backup & export -->
@@ -35,7 +35,7 @@
     <string name="btn_got_it">Got It</string>
     <string name="btn_learn_more">Learn More</string>
     <string name="toast_update_page_failed">Couldn\'t open the update page.</string>
-    <string name="toast_checking_updates">Checking for updates…</string>
+    <string name="toast_checking_updates">Checking for updatesâ€¦</string>
     <string name="toast_update_check_failed">Couldn\'t check for updates. Check your internet connection.</string>
     <string name="toast_up_to_date">You\'re on the latest version (v%1$s)</string>
 
@@ -67,11 +67,11 @@
     <!-- Focus panel -->
     <string name="btn_pause">Pause</string>
     <string name="btn_hold_to_end">Finish</string>
-    <string name="crunching_numbers">Getting your stats ready…</string>
+    <string name="crunching_numbers">Getting your stats readyâ€¦</string>
 
     <!-- Heatmap fullscreen -->
     <string name="heatmap_fullscreen_title">Study Activity Heatmap</string>
-    <string name="heatmap_hint">Last 6 months · Swipe to explore · Tap any day for details</string>
+    <string name="heatmap_hint">Last 6 months Â· Swipe to explore Â· Tap any day for details</string>
     <string name="btn_done">Done</string>
 
     <!-- Insights / stats -->
@@ -83,8 +83,8 @@
     <string name="today_label">Today</string>
     <string name="streak_days">%1$dd streak</string>
     <string name="trend_no_sessions">no sessions yet</string>
-    <string name="trend_up">↑ %1$d%% vs yesterday</string>
-    <string name="trend_down">%1$d%% ↓ vs yesterday</string>
+    <string name="trend_up">â†‘ %1$d%% vs yesterday</string>
+    <string name="trend_down">%1$d%% â†“ vs yesterday</string>
     <string name="trend_same">same as yesterday</string>
     <string name="daily_goal_label">%1$s daily goal</string>
     <string name="goal_reached_yes">Goal Achieved!</string>
@@ -93,7 +93,7 @@
     <string name="filter_30d">30 Days</string>
     <string name="filter_all">All Time</string>
     <string name="avg7_label">7d daily avg: %1$dh %2$dm</string>
-    <string name="goal_mark">| %1$s daily goal    ○ today</string>
+    <string name="goal_mark">| %1$s daily goal    â—‹ today</string>
     <string name="lifetime_focus">All-Time Study Time</string>
     <string name="lifetime_breaks">All-Time Break Time</string>
     <string name="no_sessions_yet">No study sessions recorded yet</string>
@@ -106,13 +106,13 @@
     <string name="week_7d">7d</string>
     <string name="week_30d">30d</string>
     <string name="block_focus_total">%1$s of study</string>
-    <string name="block_fraction">%1$s of %2$s total · 2-hour window</string>
+    <string name="block_fraction">%1$s of %2$s total Â· 2-hour window</string>
     <string name="block_start">Session start</string>
     <string name="block_end">Session end</string>
     <string name="block_manual">Manual</string>
     <string name="block_break">Break</string>
     <string name="block_focus">Focus</string>
-    <string name="today_prefix">Today · %1$s</string>
+    <string name="today_prefix">Today Â· %1$s</string>
     <string name="btn_close">Close</string>
     <string name="most_focused">Most productive time: %1$s</string>
     <string name="best_weekday_subtitle">Your highest study average is on %1$ss</string>
@@ -123,10 +123,10 @@
     <string name="duration_h">%1$dh</string>
     <string name="duration_m">%1$dm</string>
     <string name="duration_s">%1$ds</string>
-    <string name="focus_break_summary">Study %1$dh %2$dm    ·    Break %3$dh %4$dm</string>
-    <string name="focus_blocks_summary">%1$d study sessions · %2$d breaks · longest %3$dh %4$dm</string>
-    <string name="sessions_summary">%1$d sessions · longest %2$dh %3$dm</string>
-    <string name="day_row_summary">%1$s  ·  Study %2$dh %3$dm  ·  Break %4$dh %5$dm</string>
+    <string name="focus_break_summary">Study %1$dh %2$dm    Â·    Break %3$dh %4$dm</string>
+    <string name="focus_blocks_summary">%1$d study sessions Â· %2$d breaks Â· longest %3$dh %4$dm</string>
+    <string name="sessions_summary">%1$d sessions Â· longest %2$dh %3$dm</string>
+    <string name="day_row_summary">%1$s  Â·  Study %2$dh %3$dm  Â·  Break %4$dh %5$dm</string>
     <string name="break_h_m">Break %1$dh %2$dm</string>
 
     <!-- Day/month dialogs -->
@@ -138,8 +138,8 @@
     <string name="no_blocks_for_day">No sessions recorded for this day</string>
     <string name="no_days_this_month">No study activity recorded this month</string>
     <string name="cal_today">Today</string>
-    <string name="cal_prev">‹</string>
-    <string name="cal_next">›</string>
+    <string name="cal_prev">â€¹</string>
+    <string name="cal_next">â€º</string>
     <string name="cal_goal_days">%1$d goal days</string>
     <string name="cal_month_focus">%1$sh %2$sm studied</string>
     <string name="cal_month_empty">No study time this month</string>
@@ -150,13 +150,8 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_subtitle">Customize your study space</string>
-    <string name="tab_general">General</string>
-    <string name="tab_appearance">Appearance</string>
-    <string name="tab_profile">Profile</string>
     <string name="theme_light">Light</string>
     <string name="theme_light_sub">Clean bright style</string>
-    <string name="theme_slate">Slate Dark</string>
-    <string name="theme_slate_sub">Soft dark grey tones</string>
     <string name="theme_amoled">AMOLED Black</string>
     <string name="theme_amoled_sub">Pure black for OLED screens</string>
     <string name="style_glass">Glassmorphism</string>
@@ -226,8 +221,8 @@
     <string name="select_backup_file">Select StudyTimer Backup File</string>
     <string name="focus_duration">Focus Duration</string>
     <string name="focus_duration_sub">Countdown length before break starts</string>
-    <string name="duration_steps_hint">5 min intervals · 5 min to 4 hours</string>
-    <string name="dev_tools_hint">Session adjustments. View all past records in Insights → History.</string>
+    <string name="duration_steps_hint">5 min intervals Â· 5 min to 4 hours</string>
+    <string name="dev_tools_hint">Session adjustments. View all past records in Insights â†’ History.</string>
     <string name="edit_timeline">Adjust Sessions</string>
     <string name="shift_block_hint">Shift today\'s last session by:</string>
     <string name="randomize_accents">Randomize Accent Colors</string>

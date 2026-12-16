@@ -9,7 +9,7 @@ Currently, user-facing text across StudyTimer is constructed programmatically in
 
 ## Architectural Principles
 1. **Zero Layout Distortion:** Localized text length varies across languages (e.g. German text is ~25–35% longer than English). All UI text containers must support flexible sizing (`wrap_content`), single-line truncations with `TextUtils.TruncateAt.END`, or multi-line wraps.
-2. **Backward & Forward Compatibility:** Full support from Android 8.0 (API 26) through Android 15+ (API 35), utilizing Android 13's official per-app language API (`AppCompatDelegate.setApplicationLocales`) with automatic fallback to `createConfigurationContext`.
+2. **Backward & Forward Compatibility:** Full support from Android 9.0 (API 28) through Android 16 (API 36), utilizing Android 13's official per-app language API (`AppCompatDelegate.setApplicationLocales`) with automatic fallback to `createConfigurationContext`.
 3. **Graceful Fallbacks:** If a specific phrase or token is not yet translated in a target language, Android will automatically fall back to the default English string in `res/values/strings.xml`.
 
 ---
@@ -51,7 +51,7 @@ Currently, user-facing text across StudyTimer is constructed programmatically in
 
 #### Extraction Batches (by Panel)
 1. **Batch 2.1 — Global Navigation & Focus Timer:**
-   - Bottom navigation tab labels (`Focus`, `Planner`, `Stats`, `Community`, `Settings`).
+   - Bottom navigation tab labels (`Focus`, `Planner`, `Insights`, `Community`, plus `Settings` in the universal header).
    - Focus timer controls (`Pause`, `Finish`, `Break`, `Double-tap to pause`, `Portrait / Landscape`).
 2. **Batch 2.2 — Settings Hub & Student Profile:**
    - Settings category headers and descriptions.
@@ -107,7 +107,7 @@ app/src/main/res/
 *Objective: Reactivate the in-app Language Selection picker for users.*
 
 1. **Re-activate Language Row:**
-   - In `SettingsPanelBuilder.kt` (under `AppSettingsTab.THEME`), uncomment the `langRow` and its divider.
+   - In `SettingsThemeTabHelper.kt` (or `SettingsPanelBuilder.kt` under `AppSettingsTab.THEME`), wire up the `langRow` and its divider.
 2. **Activate Dialog & Testing:**
    - Reconnect `showLanguageSelectionDialog` to update preferences, notify `AppAnalytics.onRegionUpdated`, and trigger `host.recreate()`.
 3. **Test Matrix:**

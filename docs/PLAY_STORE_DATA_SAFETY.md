@@ -11,9 +11,9 @@
 ## 2. Data Safety Questionnaire Answers (Google Play Console)
 
 ### A. Data Collection Overview
-- **Does the app collect or share user data?** Yes (Only when users optionally sign in).
+- **Does the app collect or share user data?** Yes (Anonymous install/launch telemetry and scrubbed crash diagnostics are collected for app stability; personal profile and cloud sync data are collected only when users optionally sign in).
 - **Is all user data encrypted in transit?** Yes (HTTPS / TLS 1.3).
-- **Do you provide a way for users to request data deletion?** Yes (In-app account deletion and web portal: `https://get-studytimer.vercel.app/delete-account.html`).
+- **Do you provide a way for users to request data deletion?** Yes (In-app account deletion and web portal: `https://studytimer.site/delete-account.html`).
 
 ### B. Data Types Collected & Handled
 
@@ -21,10 +21,12 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Email Address** | Personal Info | Account Management / Auth | No | Optional (Guest mode available) |
 | **User ID / Name** | Personal Info | Account Management / Profile | No | Optional (Guest mode available) |
+| **Avatar Photo** | Photos & Videos | Optional Profile Customization | No | Optional (Stored in Supabase `user-avatars` bucket) |
+| **Device or Other IDs** | Device or Other IDs | Analytics, Terms Consent Audit & Anti-Abuse (`ANDROID_ID` / Anonymous UUID) | No | Collected for app functionality & diagnostics |
 | **App Activity / Timer Logs** | App Activity | App Functionality (Study Analytics, Sync) | No | Stored locally / Synced on login |
-| **Crash & Bug Reports** | Diagnostics | App Functionality / Bug Fixes | No | Optional (User-initiated feedback only) |
+| **Crash & Bug Reports** | Diagnostics | App Functionality / Bug Fixes | No | Automatic scrubbed crash reports & optional feedback |
 
-*Note: No financial info, precise location, contacts, photos, or audio recordings are collected or transmitted.*
+*Note: No financial info, precise location, contacts, or audio recordings are collected or transmitted.*
 
 ---
 
@@ -36,7 +38,7 @@
 ---
 
 ## 4. Legal Endpoints
-- **Privacy Policy:** `https://get-studytimer.vercel.app/privacy.html`
-- **Terms of Service:** `https://get-studytimer.vercel.app/terms.html`
-- **Account Deletion Portal:** `https://get-studytimer.vercel.app/delete-account.html`
+- **Privacy Policy:** `https://studytimer.site/privacy.html`
+- **Terms of Service:** `https://studytimer.site/terms.html`
+- **Account Deletion Portal:** `https://studytimer.site/delete-account.html`
 - **Support Contact:** `studytimer737@gmail.com`

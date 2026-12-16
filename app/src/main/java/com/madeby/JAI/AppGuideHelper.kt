@@ -92,7 +92,7 @@ object AppGuideHelper {
             GuideFeature(
                 category = GuideCategory.FOCUS,
                 title = "4 Study Timer Modes",
-                description = "Pick 25/5 Pomodoro, a countdown timer, a stopwatch, or your daily class timetable.",
+                description = "Pick Pomodoro/Countdown, Stopwatch, Class Lecture, or PYQ Question Practice.",
                 actionLabel = "Pick Mode",
                 onAction = { act, dlg ->
                     dlg.dismiss()
@@ -112,8 +112,8 @@ object AppGuideHelper {
             ),
             GuideFeature(
                 category = GuideCategory.HABITS,
-                title = "Daily Study Goals & Chapters",
-                description = "Add today's tasks, link them to your subjects and chapters, and track how much is left.",
+                title = "Daily Goals, Matrix & Chapters",
+                description = "Add today's tasks, organize your Weekly Goal Matrix, and track chapter progress.",
                 actionLabel = "Open",
                 onAction = { act, dlg ->
                     dlg.dismiss()
@@ -168,7 +168,7 @@ object AppGuideHelper {
             GuideFeature(
                 category = GuideCategory.STYLE,
                 title = "Google Backup & Home Widgets",
-                description = "Back up your study history with Google so you never lose it, or add home screen widgets.",
+                description = "Back up your study history with Google, or add Study, Tasks, and Goal Matrix home widgets.",
                 actionLabel = "Open",
                 onAction = { act, dlg ->
                     dlg.dismiss()

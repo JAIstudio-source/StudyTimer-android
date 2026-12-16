@@ -129,7 +129,7 @@ Located in [`ProfileManager.kt`](file:///d:/Download/My%20app/Studytimer%20main/
      ```
 
 4. **Telegram Notification Dispatch:**
-   - An interactive Telegram card is dispatched to Admin Chat via Bot `8755792560:AAFrTNyOjveVTV9vtRgwVD6tkNMwfRBDG2k` with inline buttons `[✅ Approve]` and `[❌ Reject]`.
+   - An interactive Telegram card is dispatched to Admin Chat via Bot `<TELEGRAM_BOT_TOKEN>` with inline buttons `[✅ Approve]` and `[❌ Reject]`.
 
 ---
 

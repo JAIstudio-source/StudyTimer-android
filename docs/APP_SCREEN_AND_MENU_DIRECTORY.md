@@ -10,10 +10,10 @@ The main navigation bar provides instant switching between 4 core study hubs plu
 
 | Panel | Type | Description |
 |---|---|---|
-| **FOCUS** (`AppPanel.FOCUS`) | Primary | Main study dashboard: interactive timer ring/bubbles, session pills, quick actions, ambient sounds, flip-to-focus & live room banner |
-| **PLANNER** (`AppPanel.PLANNER`) | Primary | Daily & weekly task management, checklists, time targets, progress bars, recurring goals & calendar history |
+| **FOCUS** (`AppPanel.FOCUS`) | Primary | Main study dashboard: interactive timer ring/odometer, session pills, quick actions, ambient sounds, flip-to-focus, app blocker & PYQ practice mode |
+| **PLANNER** (`AppPanel.PLANNER`) | Primary | Daily & weekly task management, Weekly Goal Matrix, checklists, time targets, progress bars, recurring goals & calendar history |
 | **INSIGHTS / STATS** (`AppPanel.STATS`) | Primary | Deep analytics dashboard: today's summary, historical trend bars, subject pie/donut chart, heatmap, burnout streak freeze & timeline |
-| **COMMUNITY** (`AppPanel.COMMUNITY`) | Primary | Virtual study rooms, real-time participant presence, live study statuses & global competitive leaderboards |
+| **COMMUNITY** (`AppPanel.COMMUNITY`) | Primary | Live Global & Friends competitive leaderboards, student profiles & rank cards (Study Rooms deprecated) |
 | **SETTINGS** (`AppPanel.SETTINGS`) | Secondary | Hub-and-spoke system control center: timer configurations, visual themes, backups, personal student profile & developer tools |
 
 ---
@@ -50,17 +50,16 @@ Rendered across top-level screens for unified navigation and status awareness:
   - Replaces or accompanies topic pill when a task is pinned from Planner.
   - Tap opens **Planner Panel** directly to review session goal.
   - `✕` button clears active goal.
-- **Timer Mode Pill** (e.g., `Stopwatch ▾`, `25/5 Pomodoro ▾`, `Lecture ▾`)
+- **Timer Mode Pill** (e.g., `Stopwatch ▾`, `25/5 Pomodoro ▾`, `Lecture ▾`, `PYQ Practice ▾`)
   - **Sub-Menu / Sheet**: Opens **Timer Mode Bottom Sheet** (`TimerModeBottomSheet.show`).
-    - **Countdown / Pomodoro**: Classic interval study sessions.
+    - **Countdown / Pomodoro**: Classic interval & custom countdown study sessions.
     - **Stopwatch**: Count-up uninterrupted focus.
-    - **Subject-Wise**: Goal-targeted subject block.
     - **Lecture Mode**: Continuous note/class tracking with subject tag auto-save.
+    - **PYQ Question Practice**: Chapter-wise JEE Main, NEET & CA Foundation practice with pace tracking & KaTeX solutions.
 
-#### 2. Connected Room Live Banner
-- When connected to a Study Room:
-  - Displays room name, live member counter (`🟢 X studying`), and study room quick controls.
-  - Tap opens **Study Room Detail Modal** in Community.
+#### 2. Focus Tools & Home Screen Widgets
+- **App Blocker (`AppBlockerSettingsSheet`)**: Blocks selected distracting apps during active focus sessions.
+- **Home Screen Widgets**: `StudyWidgetProvider`, `TasksWidgetProvider`, and `MatrixGoalWidgetProvider`.
 
 #### 3. Main Center Timer Visualizer
 - **Visual Display**: Circular SVG ring / 3D floating bubble mode / Classic digital HUD.
@@ -166,24 +165,11 @@ Rendered across top-level screens for unified navigation and status awareness:
 
 ---
 
-### D. COMMUNITY PANEL (Study Rooms & Leaderboard)
+### D. COMMUNITY PANEL (Leaderboard)
 
-#### 1. Segment Switcher Tabs
-- **`Study Rooms`** (Virtual Co-Working Rooms)
-- **`Leaderboard`** (Global & Friends Rankings)
+*(Note: Virtual Study Rooms have been deprecated and removed from the client; Community displays the Leaderboard directly.)*
 
-#### 2. Study Rooms Sub-Screen Elements & Menus
-- **Active Room Header / Quick Join Banner**.
-- **Room List Cards**:
-  - Room Title, Emoji, Topic tag, member count, and "Join" button.
-- **Create Room Button (`+ Create Room`)**:
-  - Opens **Create Study Room Dialog** (Room Name, Icon/Emoji, Description, Max Capacity, Password/Public toggle).
-- **Inside Room Interface / Sheet**:
-  - Real-time study status of active members (`Studying Physics`, `On Break`, `Idle`).
-  - Send study reaction / encouragement cheers (`👏`, `🔥`, `☕`).
-  - Leave Room button.
-
-#### 3. Leaderboard Sub-Screen Elements & Menus
+#### 1. Leaderboard Sub-Screen Elements & Menus
 - **Period Filter Switcher**:
   - `Daily` | `Weekly` | `Monthly`
 - **User Rank Card (Sticky at bottom)**:
@@ -250,9 +236,10 @@ Rendered across top-level screens for unified navigation and status awareness:
 ##### IV. Theme & Appearance Settings (`AppSettingsTab.THEME`)
 - **Base Theme Mode**:
   - Dark Mode (OLED / Pitch Black `#000000`).
-  - Slate Dark Mode (Charcoal `#111625`).
   - Light Mode.
   - Follow System Dark/Light setting.
+- **Card Surface Style**:
+  - Glass vs Flat cards, plus bundled `.webp` wallpapers.
 - **Timer Visual Styles**:
   - Minimalistic Stroke Ring.
   - 3D Glassmorphic Glow Ring.
@@ -288,11 +275,10 @@ Rendered across top-level screens for unified navigation and status awareness:
 ##### VII. Community & Privacy Settings (`AppSettingsTab.COMMUNITY`)
 - **Public Visibility**:
   - Show profile on global leaderboards toggle.
-  - Share active subject status with study room members toggle.
   - Anonymous mode toggle.
 
 ##### VIII. Developer Tools Sub-Menu (`AppSettingsTab.DEVELOPER`)
-- *Unlocked by tapping version code 7 times in About section.*
+- *Unlocked in `BuildConfig.DEBUG` builds by tapping `"Developed by Team JAI"` 5 times in the About section.*
 - **Database & State Debugging**:
   - Inspect SQLite database / Room inspect.
   - Dump SharedPreferences cache.
